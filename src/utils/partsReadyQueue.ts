@@ -1,4 +1,5 @@
 export interface PartsReadyQueueAssignment {
+  completionState?: 'pending_photos' | 'completed';
   _id?: string;
   status?: string;
   assignedAt?: string;
@@ -112,7 +113,8 @@ function assignmentMatchesStatus(
 ): boolean {
   if (status === "all") return true;
   if (status === "unassigned") return !assignment;
-  if (assignment?.submission || assignment?.status === "submitted") return status === "submitted";
+  if (partsReadyAssignmentIsSubmitted(assignment)) return status === "submitted";
+  if (assignment?.completionState === 'pending_photos') return status === 'started';
   return assignment?.status === status;
 }
 
@@ -123,6 +125,8 @@ function assignmentMatchesStatus(
 export function partsReadyAssignmentIsSubmitted(
   assignment: PartsReadyQueueAssignment | null | undefined,
 ): boolean {
+  if (assignment?.completionState === 'pending_photos') return false;
+  if (assignment?.completionState === 'completed') return true;
   return Boolean(assignment?.submission) || assignment?.status === "submitted";
 }
 

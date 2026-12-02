@@ -2,6 +2,7 @@ import type { ReactNode } from 'react';
 import { OperationalSignOffReference, formatOperationalSignOffTime, operationalSignOffLabel } from './OperationalSignOffReference';
 import { JobCardReportHeader } from './JobCardReportHeader';
 import { PhotoCompletenessNotice, PhotoSectionBlock } from './JobCardPhotoBlocks';
+import { PartsUsedReportBlock } from './PartsUsedReportBlock';
 import type { HeaderConfig } from '../jobCardTypes';
 import type { FixedJobCardFieldResolver } from '../../utils/fixedJobCardFieldResolver';
 import {
@@ -267,6 +268,8 @@ export function RepairStatusReportDocument({
           </tbody>
         </table>
       )}
+
+      <PartsUsedReportBlock sections={sections} resolver={resolver} />
 
       {workSection?.fields && (
         <table className="jcr-block jcr-keep">

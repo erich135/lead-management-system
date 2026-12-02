@@ -5,6 +5,15 @@
 @tailwind components;
 @tailwind utilities;
 
+/* Keep existing Job Card headings with their content; no layout/column redesign. */
+@media print {
+  .job-card-report .jcr-section-title { break-after: avoid; page-break-after: avoid; }
+  .job-card-report .jcr-block > table { break-before: avoid; page-break-before: avoid; }
+  .job-card-report .jcr-signoff-keep { break-inside: avoid; page-break-inside: avoid; }
+  .job-card-report .jcr-amendment-summary { break-before: page; }
+  .job-card-report .jcr-amendment-entry pre { white-space: pre-wrap; overflow-wrap: anywhere; }
+}
+
 .custom-map-marker {
   background: transparent !important;
   border: none !important;

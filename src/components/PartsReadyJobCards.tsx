@@ -15,6 +15,7 @@ import {
   getJobCardTemplates,
   getTechnicians,
   getBranches,
+  ApiRequestError,
   createJobCardAssignment,
   updateJobCardAssignment,
   deleteJobCardAssignment,
@@ -73,6 +74,20 @@ export function PartsReadyJobCards() {
   const [branches, setBranches] = useState<Branch[]>([]);
   const [filters, setFilters] = useState<PartsReadyFilters>(EMPTY_PARTS_READY_FILTERS);
   const [queueTab, setQueueTab] = useState<PartsReadyQueueTab>(DEFAULT_PARTS_READY_TAB);
+  const [retiredTemplate, setRetiredTemplate] = useState(false);
+  const [refreshingTemplates, setRefreshingTemplates] = useState(false);
+  const [retirementError, setRetirementError] = useState<string | null>(null);
+
+  const viewCurrentTemplates = async () => {
+    setRefreshingTemplates(true); setRetirementError(null);
+    try {
+      const result = await getJobCardTemplates(false, false, true);
+      setTemplates(result.templates || []);
+      setSelectedTemplateId('');
+      setRetiredTemplate(false);
+    } catch (err) { setRetirementError(err instanceof Error ? err.message : 'Current templates could not be loaded.'); }
+    finally { setRefreshingTemplates(false); }
+  };
 
   const canManage = isSuperAdmin || hasPermission('job_card_templates.read');
 
@@ -132,7 +147,9 @@ export function PartsReadyJobCards() {
       setSelectedTechnicianId('');
       await load();
     } catch (err: any) {
-      setError(err.message || 'Failed to assign template');
+      if (err instanceof ApiRequestError && err.status === 409 && err.message === 'This job card template is retired and should no longer be used for new jobs.') {
+        setError(null); setRetirementError(null); setRetiredTemplate(true);
+      } else setError(err.message || 'Failed to assign template');
     }
   };
 
@@ -189,6 +206,8 @@ export function PartsReadyJobCards() {
   const assignmentStatusLabel = (
     assignment: NonNullable<PartsReadyItem['assignments']>[number] | null | undefined,
   ) => {
+    if (assignment?.completionState === 'pending_photos') return 'Received - photographs uploading';
+    if (assignment?.completionState === 'completed') return 'Submitted';
     if (assignment?.submission) return 'Submitted';
     if (assignment?.status === 'started') return 'In progress';
     if (assignment?.status === 'assigned') return 'Not started';
@@ -431,7 +450,9 @@ export function PartsReadyJobCards() {
                       <td className="py-3 px-4">
                         <span
                           className={
-                            submission
+                            assignment?.completionState === 'pending_photos'
+                              ? 'text-amber-700 font-medium'
+                              : submission
                               ? 'text-green-700 font-medium'
                               : assignment?.status === 'started'
                                 ? 'text-amber-700'
@@ -446,7 +467,7 @@ export function PartsReadyJobCards() {
                       </td>
                       <td className="py-3 px-4">
                         {submission ? (
-                          <span className="text-green-700">
+                            <span className={assignment?.completionState === 'pending_photos' ? 'text-amber-700' : 'text-green-700'}>
                             {formatDate(submission.submittedAt)}
                             {submission.reportNumber && (
                               <span className="text-gray-500 ml-1">#{submission.reportNumber}</span>
@@ -542,6 +563,7 @@ export function PartsReadyJobCards() {
               onChange={(e) => setSelectedTemplateId(e.target.value)}
               className="w-full px-3 py-2 border border-gray-300 rounded-lg text-sm mb-4"
             >
+              <option value="">Select a current template</option>
               {templates.map((t) => (
                 <option key={t._id} value={t._id}>
                   {t.name}
@@ -583,6 +605,17 @@ export function PartsReadyJobCards() {
                 Assign
               </button>
             </div>
+          </div>
+        </div>
+      )}
+      {retiredTemplate && (
+        <div className="fixed inset-0 z-[60] flex items-center justify-center p-4 bg-black/50">
+          <div role="dialog" aria-modal="true" aria-labelledby="retired-template-title" className="bg-white rounded-xl shadow-xl max-w-md w-full p-6">
+            <h2 id="retired-template-title" className="text-lg font-semibold text-gray-900 mb-4">Retired Job Card Template</h2>
+            <p className="text-sm text-gray-700 mb-3">This job card template is retired and should no longer be used for new jobs.</p>
+            <p className="text-sm text-gray-700 mb-5">Please select a current job card template.</p>
+            {retirementError && <p role="alert" className="text-red-700 mb-3">{retirementError}</p>}
+            <button type="button" autoFocus onClick={viewCurrentTemplates} disabled={refreshingTemplates} className="px-4 py-2 rounded-lg bg-[#0969a9] text-white disabled:opacity-50">View Current Templates</button>
           </div>
         </div>
       )}

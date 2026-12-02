@@ -57,16 +57,36 @@ export function apiBase(): string {
 export type OfficeReportKind = 'inspection' | 'job-card';
 export const OFFICE_REPORT_FIELDS = { make: 'Machine make', model: 'Model', assetNumber: 'Unit / machine identification', serialNumber: 'Serial number', currentLocation: 'Current location', contactPerson: 'Contact person', contactNumber: 'Contact number' } as const;
 export type OfficeReportValues = Partial<Record<keyof typeof OFFICE_REPORT_FIELDS, string>>;
-export interface OfficeReportPresentation { revision: number; overrides: OfficeReportValues; fieldOverrides: Record<string, string> }
+export interface JobCardAmendmentField { fieldId: string; label: string; type: string; required: boolean; options?: string[] }
+export interface JobCardAnswerChange { fieldId: string; label: string; type: string; originalPresent: boolean; previousPresent: boolean; originalValue: unknown; previousValue: unknown; newValue: unknown }
+export interface JobCardCorrectionHistory {
+  revision: number; createdAt: string; administrator: { id: string; name: string; adminCodes?: string[] }; reason: string;
+  changes: Array<{ field: keyof OfficeReportValues; originalValue: string; previousValue: string; newValue: string }>;
+  answerChanges?: JobCardAnswerChange[]; answerOverrides?: Record<string, unknown>; overrides?: OfficeReportValues;
+  notesChange?: { originalValue: string; previousValue: string; newValue: string }; notesOverride?: string;
+}
+export interface OfficeReportPresentation {
+  revision: number; overrides: OfficeReportValues; fieldOverrides: Record<string, string>;
+  answerOverrides?: Record<string, unknown>; notesOverride?: string; history?: JobCardCorrectionHistory[]; originalSnapshotAvailable?: boolean;
+}
 export interface OfficeReportDetails extends OfficeReportPresentation {
   reference: string; original: OfficeReportValues; effective: OfficeReportValues;
-  history: Array<{ revision: number; createdAt: string; administrator: { id: string; name: string }; reason: string; changes: Array<{ field: keyof typeof OFFICE_REPORT_FIELDS; originalValue: string; previousValue: string; newValue: string }> }>;
+  history: JobCardCorrectionHistory[];
+  fields?: JobCardAmendmentField[];
+  originalFieldValues?: Array<{ fieldId: string; type?: string; value?: unknown }>;
+  effectiveFieldValues?: Array<{ fieldId: string; type?: string; value?: unknown }>;
+  originalNotes?: string; effectiveNotes?: string;
+  impact?: { reportId: string; reportReference: string; jobId: string | null; customerId: string | null; machine: { id: string; label: string; hours: number | null; nextServiceHours: number | null } | null; readingIds: string[]; rsrIds: string[]; additionalReadings: boolean; additionalRsrs: boolean; warning: string };
 }
 export function getOfficeReportDetails(kind: OfficeReportKind, id: string): Promise<OfficeReportDetails> {
   return apiRequest(`/api/reports/details/${kind}/${id}`);
 }
 export function saveOfficeReportDetails(kind: OfficeReportKind, id: string, revision: number, values: OfficeReportValues, reason: string): Promise<OfficeReportDetails> {
-  return apiRequest(`/api/reports/details/${kind}/${id}`, { method: 'POST', body: JSON.stringify({ revision, values, reason }) });
+  return apiRequest(`/api/reports/details/${kind}/${id}`, { method: 'POST', body: JSON.stringify({ revision, values, reason, ...(kind === 'job-card' ? { requestId: crypto.randomUUID() } : {}) }) });
+}
+export interface JobCardAmendmentRequest { revision: number; requestId: string; reason: string; values?: OfficeReportValues; fieldValues?: Array<{ fieldId: string; value: unknown }>; notes?: string }
+export function saveJobCardAmendment(id: string, input: JobCardAmendmentRequest): Promise<OfficeReportDetails> {
+  return apiRequest(`/api/reports/details/job-card/${id}`, { method: 'POST', body: JSON.stringify(input) });
 }
 
 /**
@@ -4273,6 +4293,8 @@ export interface JobCardTemplate {
   immutableAt?: string | null;
   archivedAt?: string | null;
   formLocked?: boolean;
+  configurationFingerprint?: string;
+  activation?: { fingerprint: string; retiring: Array<{ _id: string; name: string; version: number }> };
   /** True when the form has at least one Photo question (set by the server). */
   hasPhotoQuestions?: boolean;
 }
@@ -4355,6 +4377,50 @@ export async function createJobCardTemplateVersion(
   });
 }
 
+export async function activateJobCardTemplateVersion(id: string, expectedFingerprint: string): Promise<JobCardTemplateResponse> {
+  return apiRequest(`/api/job-card-templates/${id}/activate`, { method: 'POST', body: JSON.stringify({ expectedFingerprint }) });
+}
+
+export async function createDryerReplacementVersion(id: string, expectedFingerprint: string): Promise<JobCardTemplateResponse> {
+  return apiRequest(`/api/job-card-templates/${id}/dryer-replacement-versions`, { method: 'POST', body: JSON.stringify({ expectedFingerprint }) });
+}
+
+// Stage 1 requirement configuration helpers. No runtime/submission rules are changed here.
+export type RequirementSection = {
+  id: string; type: string; requirementConfigVersion?: 1;
+  [key: string]: any;
+};
+export function questionRequirement(section: RequirementSection, node: any, comment = false, checklist = false): boolean {
+  if (comment) return section.requirementConfigVersion === 1 && node.commentRequired === true;
+  if (['jobField', 'machineField'].includes(node.type)) return false;
+  if (node.type === 'photo') return section.requirementConfigVersion === 1 && node.required === true;
+  if (section.requirementConfigVersion === 1) return node.required === true;
+  return checklist || node.required === true || (section.type === 'yesno_list' && node.type === 'yesno');
+}
+export function initialiseRequirementConfiguration<T extends RequirementSection>(sections: T[]): T[] {
+  const copy: T[] = JSON.parse(JSON.stringify(sections));
+  for (const section of copy) {
+    const field = (f: any) => {
+      if (!['jobField', 'machineField'].includes(f.type)) f.required = questionRequirement(section, f);
+      if (f.companionField) field(f.companionField);
+    };
+    (section.fields || []).forEach(field);
+    (section.rows || []).forEach((r: any) => (r.fields || []).forEach(field));
+    for (const item of section.items || []) {
+      item.required = questionRequirement(section, item, false, true);
+      item.commentRequired = questionRequirement(section, item, true);
+    }
+    section.requirementConfigVersion = 1;
+  }
+  return copy;
+}
+export async function createJobCardRequirementVersion(id: string, data: {
+  name: string; expectedFingerprint: string; sections: any[];
+}): Promise<JobCardTemplateResponse> {
+  return apiRequest(`/api/job-card-templates/${id}/requirement-versions`, { method: 'POST', body: JSON.stringify(data) });
+}
+// End Stage 1 requirement configuration helpers.
+
 export async function duplicateJobCardTemplate(
   id: string,
   data: { name: string; description?: string }
@@ -4378,6 +4444,7 @@ export async function createBlankJobCardTemplate(data: {
 
 /** Parts Ready job row: job + optional assignment + optional submission. */
 export interface PartsReadyAssignment {
+  completionState?: 'pending_photos' | 'completed';
   _id: string;
   template: { _id: string; name: string };
   technician?: { _id?: string; name?: string };
@@ -4436,6 +4503,7 @@ export async function createJobCardAssignment(params: {
 
 /** Job card submission record. */
 export interface JobCardSubmissionRecord {
+  completionState?: 'pending_photos' | 'completed';
   _id: string;
   template: JobCardTemplate & { templateKey?: string; sections?: unknown[]; pdfBackground?: string };
   job: Job & Record<string, unknown>;

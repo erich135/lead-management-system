@@ -26,7 +26,8 @@ export function createFixedJobCardFieldResolver(
   job?: Record<string, unknown>,
   machine?: Record<string, unknown>,
   reportNumber?: string,
-  officeFieldOverrides: Record<string, string> = {}
+  officeFieldOverrides: Record<string, string> = {},
+  answerOverrides: Record<string, unknown> = {}
 ) {
   const valueMap = buildFieldValueMap(fieldValues);
 
@@ -41,7 +42,8 @@ export function createFixedJobCardFieldResolver(
   /**
    * Resolves a single field to its display string for the printed report.
    */
-  const resolve = (field: TemplateFieldRef): string => {
+  const resolveValue = (field: TemplateFieldRef): string => {
+    if (Object.prototype.hasOwnProperty.call(answerOverrides, field.id) && ['machineField', 'jobField'].includes(field.type)) return getFieldDisplayValue(valueMap, field.id);
     if (Object.prototype.hasOwnProperty.call(officeFieldOverrides, field.id)) return officeFieldOverrides[field.id];
     if (field.type === 'jobField' && field.jobFieldKey) {
       if (field.jobFieldKey === 'rsrNumber' || field.jobFieldKey === 'reportNumber') {
@@ -90,6 +92,10 @@ export function createFixedJobCardFieldResolver(
       }
     }
     return getFieldDisplayValue(valueMap, field.id);
+  };
+  const resolve = (field: TemplateFieldRef): string => {
+    const value = resolveValue(field);
+    return Object.prototype.hasOwnProperty.call(answerOverrides, field.id) || Object.prototype.hasOwnProperty.call(officeFieldOverrides, field.id) ? `${value} †` : value;
   };
 
   /**

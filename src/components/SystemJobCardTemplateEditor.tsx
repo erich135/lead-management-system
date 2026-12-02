@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { Fragment, useMemo, useState } from 'react';
 import {
   X,
   Eye,
@@ -14,7 +14,7 @@ import {
   CheckCircle,
 } from 'lucide-react';
 import type { JobCardTemplate } from '../lib/api';
-import { updateJobCardTemplate } from '../lib/api';
+import { createJobCardRequirementVersion, initialiseRequirementConfiguration, questionRequirement, updateJobCardTemplate } from '../lib/api';
 import { FixedJobCardPrintView } from './FixedJobCardPrintView';
 import { generateDummyJobCardPreviewData } from '../utils/fixedJobCardDummyData';
 import {
@@ -40,6 +40,7 @@ interface SystemJobCardTemplateEditorProps {
     sections?: FixedFormSection[];
     templateKey?: string;
   };
+  canConfigure?: boolean;
   onClose: () => void;
   onSaved?: (template: JobCardTemplate) => void;
   /** Server flag: may forms with Photo questions be assigned? Undefined when not known. */
@@ -70,12 +71,13 @@ const EMPTY_DRAFT: QuestionDraft = {
  * Returns a human-readable label for a field input type.
  */
 function fieldTypeLabel(type: string, inputType?: string): string {
+  if (type === 'parts_used') return 'Parts Used (repeatable entries)';
   if (inputType === 'pass_fail') return 'Pass / Fail / N/A';
   if (inputType === 'number') return 'Number';
   if (type === 'yesno') return 'Yes / No';
   if (type === 'textarea') return 'Text area';
   if (type === 'signature') return 'Signature';
-  if (type === 'photo') return 'Photo (one or more, optional)';
+  if (type === 'photo') return 'Photo (one or more)';
   if (type === 'jobField' || type === 'machineField') return 'Auto-filled';
   if (type === 'select') return 'Select one';
   return 'Text';
@@ -89,10 +91,12 @@ export function SystemJobCardTemplateEditor({
   onClose,
   onSaved,
   photoQuestionsEnabled,
+  canConfigure = false,
 }: SystemJobCardTemplateEditorProps) {
   const [sections, setSections] = useState<FixedFormSection[]>(
     () => JSON.parse(JSON.stringify(template.sections || [])) as FixedFormSection[]
   );
+  const [configurationTouched, setConfigurationTouched] = useState(false);
   const [templateName, setTemplateName] = useState(template.name);
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
   const [saving, setSaving] = useState(false);
@@ -135,16 +139,26 @@ export function SystemJobCardTemplateEditor({
     signOffIndex > 0 ? sections[signOffIndex - 1].id : insertAfterOptions[insertAfterOptions.length - 1]?.id ?? '';
 
   const handleSave = async () => {
-    if (!template._id || formLocked) return;
+    if (!template._id || !canConfigure) return;
     setSaving(true);
     setError(null);
     try {
-      const payload: { sections: FixedFormSection[]; name?: string } = { sections };
-      if (!template.isSystemTemplate && templateName.trim()) {
-        payload.name = templateName.trim();
+      let res;
+      if (configurationTouched) {
+        if (!template.configurationFingerprint) throw new Error('Reload the form before saving a new configuration version.');
+        res = await createJobCardRequirementVersion(template._id, {
+          name: templateName.trim() || template.name,
+          expectedFingerprint: template.configurationFingerprint,
+          sections,
+        });
+        setSuccess('New immutable configuration saved inactive. Existing job cards keep their original version.');
+      } else {
+        if (formLocked) throw new Error('This version is immutable. Requirement and visibility changes can be saved as a new configuration version.');
+        const payload: { sections: FixedFormSection[]; name?: string } = { sections };
+        if (!template.isSystemTemplate && templateName.trim()) payload.name = templateName.trim();
+        res = await updateJobCardTemplate(template._id, payload);
+        setSuccess('Form configuration saved.');
       }
-      const res = await updateJobCardTemplate(template._id, payload);
-      setSuccess('Form configuration saved. Technicians will see the updated questions.');
       onSaved?.(res.template);
       setTimeout(() => setSuccess(null), 4000);
     } catch (err: unknown) {
@@ -162,6 +176,7 @@ export function SystemJobCardTemplateEditor({
     visible: boolean,
     target?: { kind: 'field' | 'item' | 'row'; id: string; rowId?: string }
   ) => {
+    setConfigurationTouched(true);
     setSections((prev) =>
       prev.map((section) => {
         if (section.id !== sectionId) return section;
@@ -176,7 +191,7 @@ export function SystemJobCardTemplateEditor({
                 ? {
                     ...row,
                     fields: row.fields.map((field) =>
-                      field.id === target.id ? { ...field, visible } : field
+                      setFieldVisibility(field, target.id, visible)
                     ),
                   }
                 : row
@@ -187,7 +202,7 @@ export function SystemJobCardTemplateEditor({
           return {
             ...section,
             fields: section.fields.map((field) =>
-              field.id === target.id ? { ...field, visible } : field
+              setFieldVisibility(field, target.id, visible)
             ),
           };
         }
@@ -210,6 +225,22 @@ export function SystemJobCardTemplateEditor({
         return section;
       })
     );
+  };
+
+  const setRequirement = (sectionId: string, id: string, required: boolean, comment = false) => {
+    setConfigurationTouched(true);
+    setSections(prev => {
+      const next = initialiseRequirementConfiguration(prev);
+      const section = next.find(s => s.id === sectionId);
+      if (!section) return prev;
+      const update = (f: any): any => f.id === id ? { ...f, required } :
+        f.companionField ? { ...f, companionField: update(f.companionField) } : f;
+      if (section.items) section.items = section.items.map(item => item.id === id ?
+        { ...item, [comment ? 'commentRequired' : 'required']: required } : item);
+      if (section.fields) section.fields = section.fields.map(update);
+      if (section.rows) section.rows = section.rows.map(row => ({ ...row, fields: row.fields.map(update) }));
+      return next;
+    });
   };
 
   /**
@@ -349,7 +380,7 @@ export function SystemJobCardTemplateEditor({
             id: generateCustomFieldId('field'),
             label: draft.label.trim(),
             type: section.type === 'yesno_list' ? 'yesno' : draft.type,
-            required: draft.type === 'photo' ? false : draft.required,
+            required: draft.type === 'parts_used' ? true : draft.required,
             options:
               draft.type === 'select'
                 ? draft.options
@@ -394,7 +425,7 @@ export function SystemJobCardTemplateEditor({
                       ...field,
                       label: draft.label.trim(),
                       type: draft.type,
-                      required: draft.type === 'photo' ? false : draft.required,
+                      required: draft.required,
                       unit: draft.unit || undefined,
                       options:
                         draft.type === 'select'
@@ -553,6 +584,7 @@ export function SystemJobCardTemplateEditor({
                 <input
                   type="text"
                   value={templateName}
+                  disabled={!canConfigure}
                   onChange={(e) => setTemplateName(e.target.value)}
                   className="text-xl font-bold text-gray-900 border border-gray-300 rounded-lg px-2 py-1 max-w-full"
                 />
@@ -569,7 +601,7 @@ export function SystemJobCardTemplateEditor({
             </div>
             <p className="text-sm text-gray-600 mt-1">
               {visibleCount} of {totalCount} questions visible to technicians
-              {template.isSystemTemplate ? ' · Applies to this report only' : ' · Assign from Parts Ready'}
+              {template.isActive === false ? ' · Inactive configuration - not assignable' : template.isSystemTemplate ? ' · Applies to this report only' : ' · Assign from Parts Ready'}
             </p>
           </div>
           <div className="flex items-center gap-2 shrink-0 flex-wrap">
@@ -584,11 +616,11 @@ export function SystemJobCardTemplateEditor({
             <button
               type="button"
               onClick={handleSave}
-              disabled={saving || formLocked}
+              disabled={saving || !canConfigure || (formLocked && !configurationTouched)}
               className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-[#0969a9] text-white text-sm font-medium hover:bg-[#075a8f] disabled:opacity-60"
             >
               {saving ? <Loader2 className="w-4 h-4 animate-spin" /> : <Save className="w-4 h-4" />}
-              Save changes
+              {formLocked || configurationTouched ? 'Save updated version' : 'Save changes'}
             </button>
             <button type="button" onClick={onClose} className="p-2 rounded-lg hover:bg-gray-100">
               <X className="w-5 h-5" />
@@ -610,7 +642,7 @@ export function SystemJobCardTemplateEditor({
 
         {formLocked && (
           <div className="bg-amber-50 border border-amber-200 rounded-lg p-4 text-sm text-amber-950">
-            This form is already used by job cards. To make changes, create a new version. Existing job cards will continue using the original.
+            This version is immutable. Requirement and visibility edits are local proposals saved as a separate inactive version. Existing job cards keep the original.
           </div>
         )}
         <div className="bg-blue-50 border border-blue-200 rounded-lg p-4 text-sm text-blue-900">
@@ -628,11 +660,14 @@ export function SystemJobCardTemplateEditor({
         )}
         {hasPhotoQuestions && photoQuestionsEnabled === true && (
           <div className="bg-blue-50 border border-blue-200 rounded-lg p-4 text-sm text-blue-900" data-testid="photo-flag-on">
-            This form has Photo questions. Photographs are optional, can be several per question, and are
-            uploaded from the technician&apos;s mobile app; office users see them on the submitted job card.
+            Each photo question follows its Mandatory or Optional setting below. Several photographs can
+            be added per question. Visible Mandatory photo questions require photographs before the job
+            card can be completed. Hidden questions are not required.
           </div>
         )}
 
+        <div className="bg-amber-50 border border-amber-200 rounded-lg p-4 text-sm">Changes are saved as a separate inactive replacement version. Existing allocations retain their original configuration. Activation is a separate action.</div>
+        <fieldset disabled={!canConfigure} className="min-w-0">
         {sections.map((section) => {
           const sectionVisible = isTemplateItemVisible(section);
           const counts = countSectionVisibleItems(section);
@@ -731,13 +766,14 @@ export function SystemJobCardTemplateEditor({
 
               {isOpen && (
                 <div className="p-4 space-y-2">
-                  {renderSectionQuestions(section, setItemVisible, openEditModal, deleteQuestion)}
+                  {renderSectionQuestions(section, setItemVisible, openEditModal, deleteQuestion, setRequirement, canConfigure)}
                 </div>
               )}
               </div>
             </div>
           );
         })}
+        </fieldset>
       </div>
 
       {modal && activeSection && (
@@ -836,100 +872,57 @@ function canAddToSection(section: FixedFormSection): boolean {
 /**
  * Renders editable question rows for a section.
  */
+function setFieldVisibility(field: any, id: string, visible: boolean): any {
+  if (field.id === id) return { ...field, visible };
+  return field.companionField ? { ...field, companionField: setFieldVisibility(field.companionField, id, visible) } : field;
+}
 function renderSectionQuestions(
   section: FixedFormSection,
-  setItemVisible: (
-    sectionId: string,
-    visible: boolean,
-    target?: { kind: 'field' | 'item' | 'row'; id: string; rowId?: string }
-  ) => void,
-  openEditModal: (
-    sectionId: string,
-    itemKind: 'field' | 'item' | 'rowField',
-    itemId: string,
-    rowId?: string
-  ) => void,
-  deleteQuestion: (
-    sectionId: string,
-    itemKind: 'field' | 'item' | 'rowField',
-    itemId: string,
-    rowId?: string
-  ) => void
+  setItemVisible: (sid: string, visible: boolean, target?: { kind: 'field' | 'item' | 'row'; id: string; rowId?: string }) => void,
+  openEditModal: (sid: string, kind: 'field' | 'item' | 'rowField', id: string, rid?: string) => void,
+  deleteQuestion: (sid: string, kind: 'field' | 'item' | 'rowField', id: string, rid?: string) => void,
+  setRequirement: (sid: string, id: string, required: boolean, comment?: boolean) => void,
+  canConfigure: boolean,
 ) {
-  if (section.type === 'checklist' && section.items) {
-    if (section.items.length === 0) {
-      return (
-        <p className="text-sm text-gray-500 italic">
-          No checklist items yet — click <strong>Add question</strong> above.
-        </p>
-      );
-    }
-    return section.items.map((item) => (
-      <QuestionRow
-        key={item.id}
-        label={`${item.number}. ${item.label}`}
-        meta={fieldTypeLabel('', item.inputType)}
-        visible={isTemplateItemVisible(item)}
-        isCustom={item.isCustom}
+  const requirement = (node: any, comment = false, checklist = false) => ({
+    value: questionRequirement(section, node, comment, checklist),
+    disabled: ['jobField', 'machineField'].includes(node.type),
+    reason: 'Auto-filled context',
+    onChange: (required: boolean) => setRequirement(section.id, node.id, required, comment),
+  });
+  if (section.type === 'checklist' && section.items) return section.items.map(item => (
+    <Fragment key={item.id}>
+      <QuestionRow controlId={item.id + '_status'} label={`${item.number}. ${item.label}`} meta={fieldTypeLabel('', item.inputType)}
+        visible={isTemplateItemVisible(item)} isCustom={item.isCustom} requirement={requirement(item, false, true)} canConfigure={canConfigure}
         onToggle={() => setItemVisible(section.id, !isTemplateItemVisible(item), { kind: 'item', id: item.id })}
-        onEdit={() => openEditModal(section.id, 'item', item.id)}
-        onDelete={() => deleteQuestion(section.id, 'item', item.id)}
-      />
-    ));
-  }
-
-  if (section.type === 'measurement_table' && section.rows) {
-    return section.rows.flatMap((row) =>
-      row.fields.map((field) => (
-        <QuestionRow
-          key={field.id}
-          label={`${row.label ? `${row.label} · ` : ''}${field.label}`}
-          meta={fieldTypeLabel(field.type)}
-          visible={isTemplateItemVisible(field) && isTemplateItemVisible(row)}
-          isCustom={field.isCustom}
-          onToggle={() =>
-            setItemVisible(section.id, !isTemplateItemVisible(field), {
-              kind: 'field',
-              id: field.id,
-              rowId: row.id,
-            })
-          }
-          onEdit={() => openEditModal(section.id, 'rowField', field.id, row.id)}
-          onDelete={() => deleteQuestion(section.id, 'rowField', field.id, row.id)}
-        />
-      ))
-    );
-  }
-
-  if (section.fields) {
-    if (section.fields.length === 0 && section.type !== 'header' && section.type !== 'signatures') {
-      return (
-        <p className="text-sm text-gray-500 italic">
-          No questions yet — click <strong>Add question</strong> above.
-        </p>
-      );
-    }
-    return section.fields.map((field) => (
-      <QuestionRow
-        key={field.id}
-        label={field.label}
-        meta={fieldTypeLabel(field.type)}
-        visible={isTemplateItemVisible(field)}
-        isCustom={field.isCustom}
-        locked={field.type === 'jobField' || field.type === 'machineField'}
-        onToggle={() =>
-          setItemVisible(section.id, !isTemplateItemVisible(field), { kind: 'field', id: field.id })
-        }
-        onEdit={() => openEditModal(section.id, 'field', field.id)}
-        onDelete={() => deleteQuestion(section.id, 'field', field.id)}
-      />
-    ));
-  }
-
-  return <p className="text-sm text-gray-500">No editable questions in this section.</p>;
+        onEdit={() => openEditModal(section.id, 'item', item.id)} onDelete={() => deleteQuestion(section.id, 'item', item.id)} />
+      <QuestionRow controlId={item.id + '_comment'} label={`${item.number}. Comments`} meta="Follows checklist visibility"
+        visible={isTemplateItemVisible(item)} visibilityLocked locked requirement={requirement(item, true)} canConfigure={canConfigure}
+        onToggle={() => undefined} onEdit={() => undefined} onDelete={() => undefined} />
+    </Fragment>
+  ));
+  const fieldRow = (field: any, row?: { id: string; label?: string; visible?: boolean }, companion = false): any => (
+    <Fragment key={field.id}>
+      <QuestionRow controlId={field.id} label={`${row?.label ? row.label + ' - ' : ''}${field.label}`}
+        meta={fieldTypeLabel(field.type)} visible={isTemplateItemVisible(field) && (!row || isTemplateItemVisible(row))}
+        isCustom={field.isCustom} locked={companion || field.type === 'jobField' || field.type === 'machineField'}
+        requirement={requirement(field)} canConfigure={canConfigure}
+        onToggle={() => setItemVisible(section.id, !isTemplateItemVisible(field), { kind: 'field', id: field.id, rowId: row?.id })}
+        onEdit={() => openEditModal(section.id, row ? 'rowField' : 'field', field.id, row?.id)}
+        onDelete={() => deleteQuestion(section.id, row ? 'rowField' : 'field', field.id, row?.id)} />
+      {field.companionField && fieldRow(field.companionField, row, true)}
+    </Fragment>
+  );
+  if (section.type === 'measurement_table' && section.rows) return section.rows.flatMap(row => row.fields.map(f => fieldRow(f, row)));
+  if (section.fields?.length) return section.fields.map(f => fieldRow(f));
+  return <p className="text-sm text-gray-500 italic">No questions yet - use Add question above.</p>;
 }
 
 interface QuestionRowProps {
+  canConfigure: boolean;
+  controlId: string;
+  visibilityLocked?: boolean;
+  requirement?: { value: boolean; disabled?: boolean; reason?: string; onChange: (value: boolean) => void };
   label: string;
   meta: string;
   visible: boolean;
@@ -944,6 +937,7 @@ interface QuestionRowProps {
  * Single question row with show/hide and edit/delete actions.
  */
 function QuestionRow({
+  controlId, visibilityLocked, requirement, canConfigure,
   label,
   meta,
   visible,
@@ -955,12 +949,16 @@ function QuestionRow({
 }: QuestionRowProps) {
   return (
     <div
-      className={`flex items-center gap-3 p-3 rounded-lg border ${
+      data-question-id={controlId}
+      className={`flex flex-wrap items-center gap-3 p-3 rounded-lg border ${
         visible ? 'border-gray-200 bg-white' : 'border-gray-100 bg-gray-50'
       }`}
     >
+      <div className="shrink-0 flex flex-wrap items-center gap-2">
       <button
         type="button"
+        data-visibility-toggle
+        disabled={!canConfigure || visibilityLocked}
         onClick={onToggle}
         className={`shrink-0 inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-semibold ${
           visible ? 'bg-green-100 text-green-800' : 'bg-gray-200 text-gray-600'
@@ -968,6 +966,19 @@ function QuestionRow({
       >
         {visible ? 'On' : 'Off'}
       </button>
+      {requirement && (requirement.disabled ? (
+        <span className="text-xs text-gray-500">Auto-filled — requirement not configurable</span>
+      ) : (
+        <fieldset disabled={!canConfigure} className="shrink-0 border rounded px-2 py-1 text-xs">
+          <legend>Answer requirement{!canConfigure ? ' — read-only' : ''}</legend>
+          {[['mandatory', true], ['optional', false]].map(([label, value]) => <label key={String(label)} className="inline-flex items-center gap-1 mr-2">
+            <input type="radio" name={'requirement-' + controlId} value={String(label)} checked={requirement.value === value}
+              onChange={() => requirement.onChange(value === true)} />
+            {label === 'mandatory' ? 'Mandatory' : 'Optional'}
+          </label>)}
+        </fieldset>
+      ))}
+      </div>
       <div className="flex-1 min-w-0">
         <p className={`text-sm ${visible ? 'text-gray-900' : 'text-gray-500 line-through'}`}>{label}</p>
         <p className="text-xs text-gray-400">
@@ -1062,13 +1073,14 @@ function QuestionModal({ mode, section, draft, setDraft, onClose, onSave }: Ques
                 <option value="textarea">Text area</option>
                 <option value="select">Select one</option>
                 {section.type === 'fields' && <option value="photo">Photo (one or more photographs)</option>}
+                {section.type === 'fields' && !section.fields?.length && <option value="parts_used">Parts Used (repeatable entries)</option>}
               </select>
             </label>
           )}
 
           {draft.type === 'photo' && (
             <p className="text-xs text-gray-600 bg-gray-50 border border-gray-200 rounded-lg p-3">
-              Photographs are always optional. The technician can attach several photographs to this
+              Photo requirements apply only to a newly saved configured version. The technician can attach several photographs to this
               question from the mobile app. They appear under this question on the job card and printed report.
             </p>
           )}
@@ -1116,16 +1128,7 @@ function QuestionModal({ mode, section, draft, setDraft, onClose, onSave }: Ques
             </label>
           )}
 
-          {!isChecklist && !isMeasurement && draft.type !== 'photo' && (
-            <label className="inline-flex items-center gap-2 text-sm">
-              <input
-                type="checkbox"
-                checked={draft.required}
-                onChange={(e) => setDraft({ ...draft, required: e.target.checked })}
-              />
-              Required on mobile form
-            </label>
-          )}
+
         </div>
 
         <div className="flex justify-end gap-2 mt-6">

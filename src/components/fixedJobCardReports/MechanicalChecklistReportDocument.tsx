@@ -2,6 +2,7 @@ import type { ReactNode } from 'react';
 import { OperationalSignOffReference, formatOperationalSignOffTime, operationalSignOffLabel } from './OperationalSignOffReference';
 import { JobCardReportHeader } from './JobCardReportHeader';
 import { PhotoCompletenessNotice, PhotoSectionBlock } from './JobCardPhotoBlocks';
+import { PartsUsedReportBlock } from './PartsUsedReportBlock';
 import type { HeaderConfig } from '../jobCardTypes';
 import type { FixedJobCardFieldResolver } from '../../utils/fixedJobCardFieldResolver';
 import {
@@ -171,6 +172,8 @@ export function MechanicalChecklistReportDocument({
       ))}
 
       {renderChecklist()}
+
+      <PartsUsedReportBlock sections={sections} resolver={resolver} />
 
       {commentsSection?.fields?.[0] && (
         <table className="jcr-block">

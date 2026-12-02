@@ -3,6 +3,7 @@ import { OperationalSignOffReference, formatOperationalSignOffTime, operationalS
 import { Fragment } from 'react';
 import { JobCardReportHeader } from './JobCardReportHeader';
 import { PhotoCompletenessNotice, PhotoGroupsForSection } from './JobCardPhotoBlocks';
+import { PartsUsedReportBlock } from './PartsUsedReportBlock';
 import type { HeaderConfig } from '../jobCardTypes';
 import type { FixedJobCardFieldResolver } from '../../utils/fixedJobCardFieldResolver';
 import {
@@ -95,6 +96,7 @@ export function GenericSectionReportDocument({
   const headerSection = sections.find((section) => section.type === 'header');
   const contentSections = sections.filter((section) => section.type !== 'header' && section.type !== 'signatures');
   const sigSection = sections.find((section) => section.type === 'signatures');
+  const partsLayout = sections.some(section => section.fields?.some(field => field.type === 'parts_used'));
 
   return (
     <div className="job-card-report">
@@ -122,6 +124,9 @@ export function GenericSectionReportDocument({
       )}
 
       {contentSections.map((section) => {
+        if (section.fields?.some(field => field.type === 'parts_used')) {
+          return <PartsUsedReportBlock key={section.id} sections={[section]} resolver={resolver} />;
+        }
         if (section.type === 'fields' && sectionHasPhotoFields(section)) {
           // Ordinary answers keep their table; photographs follow under their own question
           // headings. A section that only holds photo questions prints nothing without photos.
@@ -130,7 +135,7 @@ export function GenericSectionReportDocument({
           if (answerFields.length === 0 && !hasPhotos) return null;
           return (
             <div key={section.id} className="jcr-block">
-              <SectionTitle title={section.title} />
+              {(!partsLayout || answerFields.length > 0) && <SectionTitle title={section.title} />}
               {answerFields.length > 0 && (
                 <table>
                   <tbody>
@@ -158,7 +163,7 @@ export function GenericSectionReportDocument({
                   </tbody>
                 </table>
               )}
-              <PhotoGroupsForSection section={section} photos={photos} />
+              <PhotoGroupsForSection section={section} photos={photos} sectionTitle={partsLayout && answerFields.length === 0 ? section.title : undefined} />
             </div>
           );
         }
@@ -307,7 +312,7 @@ export function GenericSectionReportDocument({
       })}
 
       {sigSection?.fields && sigSection.fields.length > 0 && (
-        <div className="jcr-block">
+        <div className={partsLayout ? 'jcr-block jcr-signoff-keep' : 'jcr-block'}>
           <SectionTitle title={sigSection.title} />
           <table>
             <tbody>

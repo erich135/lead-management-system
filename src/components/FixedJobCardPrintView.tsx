@@ -15,9 +15,13 @@ import { GenericSectionReportDocument } from './fixedJobCardReports/GenericSecti
 import { JobCardWorkEvents } from './fixedJobCardReports/JobCardWorkEvents';
 import { OfficeReportDetailsSummary } from './EditReportDetails';
 import type { OfficeReportPresentation } from '../lib/api';
+import { projectAmendmentAnswers, amendmentPresentationAtRevision } from '../utils/jobCardAmendments';
+import { JobCardAmendmentSummary } from './fixedJobCardReports/JobCardAmendmentSummary';
 
 interface FixedJobCardPrintViewProps {
   officeDetails?: OfficeReportPresentation;
+  notes?: string;
+  completionState?: 'pending_photos' | 'completed';
   onEditReportDetails?: () => void;
   onLinkMachine?: () => void;
   machineAssociation?: { customerName: string; effectiveMachineLabel: string; originalMachineLabel: string } | null;
@@ -52,6 +56,8 @@ interface FixedJobCardPrintViewProps {
  */
 export function FixedJobCardPrintView({
   officeDetails,
+  notes,
+  completionState,
   onEditReportDetails,
   onLinkMachine,
   machineAssociation,
@@ -76,23 +82,38 @@ export function FixedJobCardPrintView({
   const scrollContainerRef = useRef<HTMLDivElement>(null);
   const [exporting, setExporting] = useState(false);
   const [lightbox, setLightbox] = useState<{ url: string; caption: string } | null>(null);
+  const [selectedRevision, setSelectedRevision] = useState<number | null>(null);
   const images = useJobCardPhotoImages(submissionId, photoReport);
   const photos: JobCardPhotoRenderData | undefined = photoReport?.hasManifest
     ? { report: photoReport, images, onOpen: setLightbox }
     : undefined;
   const photoLoad = photoLoadCounts(photoReport, images);
   const photosLoading = photoLoad.loading > 0;
+  const exportBlocked = photosLoading || photoLoad.failed > 0 || completionState === 'pending_photos';
   const visibleSections = filterVisibleSections((template.sections || []) as never[]);
-  const resolver = createFixedJobCardFieldResolver(fieldValues, job, machine, reportNumber, officeDetails?.fieldOverrides);
+  const presentation = amendmentPresentationAtRevision(officeDetails, selectedRevision);
+  const originalView = selectedRevision === 0;
+  const displayMachine = originalView && submissionId ? (originalReportInformation ? { ...originalReportInformation, ...technicianReportInformation } : undefined) : machine;
+  const displayJob = originalView && submissionId ? undefined : job;
+  const fieldOverrides = { ...(presentation?.fieldOverrides || {}) };
+  if (selectedRevision !== null && !originalView) for (const section of visibleSections) for (const field of section.fields || []) {
+    const map: Record<string, string> = { mc_contact: 'contactPerson', gen_contact: 'contactPerson', gen_contact_number: 'contactNumber', gen_address: 'currentLocation', dry_address: 'currentLocation', dry_contact: 'contactPerson' };
+    const key = field.type === 'machineField' ? field.machineFieldKey : map[field.id];
+    if (key && Object.prototype.hasOwnProperty.call(presentation?.overrides || {}, key)) fieldOverrides[field.id] = presentation!.overrides[key as keyof typeof presentation.overrides] || '';
+    if (['rsr_machine', 'blank_machine'].includes(field.id) && ('make' in (presentation?.overrides || {}) || 'model' in (presentation?.overrides || {}))) fieldOverrides[field.id] = [presentation?.overrides.make ?? displayMachine?.make, presentation?.overrides.model ?? displayMachine?.model].filter(Boolean).join(' ');
+  }
+  const resolver = createFixedJobCardFieldResolver(projectAmendmentAnswers(fieldValues, presentation), displayJob, displayMachine, reportNumber, fieldOverrides, presentation?.answerOverrides);
   const header = getJobCardReportHeader();
-  const reportFooter = submissionId && !isPreviewSample ? <><OfficeReportDetailsSummary details={officeDetails} /><JobCardWorkEvents events={workEvents} /></> : undefined;
+  const reportFooter = submissionId && !isPreviewSample ? <>
+    {officeDetails && <section className="jcr-block"><p>{originalView ? 'New rendering of retained original submission evidence.' : `Current report rendering${presentation?.revision ? ` — amendment revision ${presentation.revision}` : ''}.`} This is not the original issued or signed PDF.</p>{!originalReportInformation && <p>Captured machine snapshot unavailable. Live linked details are not verified historical originals.</p>}{(originalView ? notes : presentation?.notesOverride ?? notes) && <p>Report notes: {originalView ? notes : presentation?.notesOverride ?? notes}</p>}</section>}
+    <JobCardAmendmentSummary details={presentation} originalView={originalView} /><JobCardWorkEvents events={workEvents} /></> : undefined;
   const layoutKey = template.layoutKey || (template.templateKey === 'mechanical_checklist' || template.templateKey === 'repair_status_report' || template.templateKey === 'generator_b_service' || template.templateKey === 'dryer_sla' ? template.templateKey : 'generic');
 
   /**
    * Downloads the on-screen filled report as PDF (WYSIWYG capture).
    */
   const handleDownloadPdf = async () => {
-    if (photosLoading) return;
+    if (exportBlocked) return;
     const reportEl = printRef.current?.querySelector('.job-card-report') as HTMLElement | null;
     const target = reportEl || printRef.current;
     if (!target) return;
@@ -105,7 +126,7 @@ export function FixedJobCardPrintView({
       const safeName = template.name.replace(/\s+/g, '_');
       await downloadOptimizedOfficePdf(
         target,
-        `${safeName}_${reportNumber || 'filled'}.pdf`
+        `${safeName}_${reportNumber || 'filled'}_${submissionId || 'sample'}_${originalView ? 'Retained_Original_Rendering' : presentation?.revision ? `Amended_Revision_${presentation.revision}` : 'Current_Rendering'}.pdf`
       );
     } catch (err) {
       console.error('PDF export failed:', err);
@@ -121,7 +142,7 @@ export function FixedJobCardPrintView({
   const handlePrint = () => {
     // Authenticated photographs are fetched with a token, so wait until they have all loaded
     // (or visibly failed) rather than printing empty frames.
-    if (photosLoading) return;
+    if (exportBlocked) return;
     window.print();
   };
 
@@ -152,12 +173,14 @@ export function FixedJobCardPrintView({
           )}
         </div>
         <div className="flex items-center gap-2">
+          {submissionId && officeDetails && <label>Report view<select aria-label="Report view" value={selectedRevision === null ? 'current' : String(selectedRevision)} onChange={e => setSelectedRevision(e.target.value === 'current' ? null : Number(e.target.value))}><option value="current">Current effective report{officeDetails.revision ? ` — revision ${officeDetails.revision}` : ''}</option><option value="0">Original submitted evidence (new rendering)</option>{officeDetails.history?.map(entry => <option key={entry.revision} value={entry.revision}>Amendment revision {entry.revision}</option>)}</select></label>}
+          {exportBlocked && <p role="status">Export unavailable: required photographs are pending, loading or could not be loaded.</p>}
           {onEditReportDetails && <button type="button" onClick={onEditReportDetails} className="border rounded px-3 py-1.5 text-sm">Edit Report Details</button>}
           {onLinkMachine && <button type="button" onClick={onLinkMachine} className="border rounded px-3 py-1.5 text-sm">Link to Machine</button>}
           <button
             type="button"
             onClick={handlePrint}
-            disabled={photosLoading}
+            disabled={exportBlocked}
             className="inline-flex items-center gap-1 px-3 py-1.5 rounded border border-gray-300 text-sm hover:bg-gray-50 disabled:opacity-60"
           >
             <Printer className="w-4 h-4" /> Print
@@ -165,7 +188,7 @@ export function FixedJobCardPrintView({
           <button
             type="button"
             onClick={handleDownloadPdf}
-            disabled={exporting || photosLoading}
+            disabled={exporting || exportBlocked}
             className="inline-flex items-center gap-1 px-3 py-1.5 rounded bg-amber-500 text-gray-900 text-sm font-medium hover:bg-amber-600 disabled:opacity-60"
           >
             {exporting ? (

@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import {
   compareJobNumbers,
   DEFAULT_PARTS_READY_TAB,
+  EMPTY_PARTS_READY_FILTERS,
   filterAndSortPartsReady,
   selectPartsReadyRows,
   type PartsReadyFilters,
@@ -189,3 +190,23 @@ assert.deepEqual(
 );
 
 console.log("parts ready queue checks passed");
+
+// Stage 3: a persisted submission link means received, not necessarily completed.
+const pending: PartsReadyQueueItem = {job:{_id:'stage3-job',jobNumber:'SYNTHETIC-3',customer:{name:'Recovery'},branch:'jhb'},assignments:[{_id:'photo-gated',status:'started',completionState:'pending_photos',technician:{_id:'synthetic-tech'},submission:{submittedAt:'2026-12-01T09:00:00Z'}}]};
+for (let replay = 0; replay < 3; replay++) {
+  assert.equal(selectPartsReadyRows([pending], 'outstanding').length, 1, 'interrupted/replayed pending receipt remains outstanding');
+  assert.equal(selectPartsReadyRows([pending], 'submitted').length, 0);
+  assert.equal(filterAndSortPartsReady([pending], {...EMPTY_PARTS_READY_FILTERS,status:'started',search:'recovery',branchId:'jhb',technicianId:'synthetic-tech'}).length, 1);
+  assert.equal(filterAndSortPartsReady([pending], {...EMPTY_PARTS_READY_FILTERS,status:'submitted'}).length, 0);
+}
+const completed: PartsReadyQueueItem = {...pending,assignments:pending.assignments!.map(a=>({...a,status:'submitted',completionState:'completed'}))};
+for (let replay = 0; replay < 3; replay++) {
+  assert.equal(selectPartsReadyRows([completed], 'outstanding').length, 0);
+  assert.equal(selectPartsReadyRows([completed], 'submitted').length, 1, 'recovered/final receipt and replays never duplicate tabs');
+  assert.equal(filterAndSortPartsReady([completed], {...EMPTY_PARTS_READY_FILTERS,status:'submitted'}).length, 1);
+}
+const legacyAndAssessment: PartsReadyQueueItem = {...pending,assignments:[{_id:'legacy',status:'submitted',submission:{submittedAt:'2025-01-01'}},{_id:'assessment',status:'submitted',submission:{submittedAt:'2026-12-01'}}]};
+assert.equal(selectPartsReadyRows([legacyAndAssessment], 'submitted').length,2);
+assert.equal(selectPartsReadyRows([legacyAndAssessment], 'outstanding').length,0);
+assert.equal(selectPartsReadyRows([pending,legacyAndAssessment], 'outstanding').length+selectPartsReadyRows([pending,legacyAndAssessment], 'submitted').length,3);
+console.log('Stage 3 queue: pending=1/0, recovered=0/1, repeated statuses, legacy/Assessment and search/filter/count invariants passed');

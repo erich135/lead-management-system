@@ -1,3 +1,4 @@
+import { useAuth } from '../contexts/AuthContext';
 import { useState, useEffect } from 'react';
 import {
   ClipboardList,
@@ -13,6 +14,9 @@ import {
 } from 'lucide-react';
 import {
   getJobCardTemplates,
+  getJobCardTemplate,
+  activateJobCardTemplateVersion,
+  createDryerReplacementVersion,
   updateJobCardTemplate,
   createJobCardTemplate,
   duplicateJobCardTemplate,
@@ -54,6 +58,7 @@ function previewReportNumber(template: JobCardTemplate): string {
  * System forms can be configured or duplicated; custom section forms work on the technician app.
  */
 export function JobCardTemplates() {
+  const { isSuperAdmin } = useAuth();
   const [templates, setTemplates] = useState<JobCardTemplate[]>([]);
   const [loading, setLoading] = useState(false);
   const [showBuilder, setShowBuilder] = useState(false);
@@ -72,17 +77,49 @@ export function JobCardTemplates() {
   const [error, setError] = useState<string | null>(null);
   const [successMessage, setSuccessMessage] = useState<string | null>(null);
   const [showArchived, setShowArchived] = useState(false);
+  const [showInactiveVersions, setShowInactiveVersions] = useState(false);
   const [search, setSearch] = useState('');
   const [photoQuestionsEnabled, setPhotoQuestionsEnabled] = useState<boolean | undefined>(undefined);
+  const [lifecycleAction, setLifecycleAction] = useState<{ kind: 'activate' | 'dryer'; template: JobCardTemplate } | null>(null);
+  const [lifecycleSaving, setLifecycleSaving] = useState(false);
+
+  const openLifecycleAction = async (template: JobCardTemplate, kind: 'activate' | 'dryer') => {
+    if (!isSuperAdmin || !template._id) return;
+    setError(null);
+    try {
+      const fresh = await getJobCardTemplate(template._id);
+      setLifecycleAction({ kind, template: fresh.template });
+    } catch (err) { setError(err instanceof Error ? err.message : 'The form could not be loaded'); }
+  };
+
+  const confirmLifecycleAction = async () => {
+    if (!isSuperAdmin || !lifecycleAction?.template._id || lifecycleSaving) return;
+    setLifecycleSaving(true); setError(null);
+    try {
+      const { kind, template } = lifecycleAction;
+      if (kind === 'activate') {
+        if (!template.activation?.fingerprint) throw new Error('Reload the form before activation.');
+        await activateJobCardTemplateVersion(template._id!, template.activation.fingerprint);
+        setShowInactiveVersions(false);
+        setSuccessMessage('Replacement activated. Existing job cards retain their original forms.');
+      } else {
+        if (!template.configurationFingerprint) throw new Error('Reload the source before creating its replacement.');
+        await createDryerReplacementVersion(template._id!, template.configurationFingerprint);
+        setSuccessMessage('Dryer replacement created inactive. Configure it before explicit activation.');
+      }
+      setLifecycleAction(null); await loadTemplates(kind === 'activate' ? false : undefined);
+    } catch (err) { setError(err instanceof Error ? err.message : 'The template action could not be completed'); }
+    finally { setLifecycleSaving(false); }
+  };
 
   /**
    * Loads templates from the API.
    */
-  const loadTemplates = async () => {
+  const loadTemplates = async (includeInactive = isSuperAdmin && (showArchived || showInactiveVersions)) => {
     setLoading(true);
     setError(null);
     try {
-      const response = await getJobCardTemplates(false, false, false, showArchived);
+      const response = await getJobCardTemplates(includeInactive, false, false, showArchived);
       setTemplates(response.templates || []);
       setPhotoQuestionsEnabled(response.photoQuestionsEnabled);
     } catch (err: unknown) {
@@ -94,7 +131,7 @@ export function JobCardTemplates() {
 
   useEffect(() => {
     loadTemplates();
-  }, [showArchived]);
+  }, [showArchived, showInactiveVersions, isSuperAdmin]);
 
   useEffect(() => {
     if (!successMessage) return;
@@ -285,6 +322,8 @@ export function JobCardTemplates() {
   if (systemViewTemplate) {
     return (
       <SystemJobCardTemplateEditor
+        key={systemViewTemplate._id}
+        canConfigure={isSuperAdmin}
         template={systemViewTemplate}
         photoQuestionsEnabled={photoQuestionsEnabled}
         onClose={() => {
@@ -292,8 +331,9 @@ export function JobCardTemplates() {
           loadTemplates();
         }}
         onSaved={(updated) => {
-          setTemplates((prev) => prev.map((t) => (t._id === updated._id ? { ...t, ...updated } : t)));
-          setSystemViewTemplate((prev) => (prev ? { ...prev, ...updated } : prev));
+          setShowInactiveVersions(true);
+          setTemplates((prev) => [updated, ...prev.filter(t => t._id !== updated._id)]);
+          setSystemViewTemplate(updated);
         }}
       />
     );
@@ -345,13 +385,19 @@ export function JobCardTemplates() {
    */
   const renderSectionFormActions = (template: JobCardTemplate, variant: 'system' | 'custom') => (
     <div className="flex flex-col gap-2">
+      {isSuperAdmin && !showArchived && template.isActive === false && template.immutableAt && template.sourceTemplateId && template.versionFamilyId && (
+        <button type="button" onClick={() => openLifecycleAction(template, 'activate')} className="w-full px-4 py-2.5 bg-green-700 text-white rounded-[6px] text-sm font-medium">Activate replacement</button>
+      )}
+      {isSuperAdmin && !showArchived && (template.layoutKey || template.templateKey) === 'dryer_sla' && template.sections?.some(s => s.id === 'dry_parts') && (
+        <button type="button" onClick={() => openLifecycleAction(template, 'dryer')} className="w-full px-4 py-2.5 border border-[#0969a9] text-[#0969a9] rounded-[6px] text-sm font-medium">Create Dryer replacement with Parts Used</button>
+      )}
       <button
         type="button"
         onClick={() => handleEdit(template)}
         className="w-full px-4 py-2.5 bg-[#0969a9] text-white rounded-[6px] hover:bg-[#075a8f] flex items-center justify-center gap-2 text-sm font-medium"
       >
         <Edit className="w-4 h-4" />
-        Configure form
+        {isSuperAdmin ? 'Configure form' : 'View configuration — read-only'}
       </button>
       <button
         type="button"
@@ -406,6 +452,23 @@ export function JobCardTemplates() {
 
   return (
     <div className="min-h-screen bg-gradient-to-br from-slate-50 to-slate-100 p-4 md:p-8">
+      {lifecycleAction && (
+        <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4">
+          <div role="dialog" aria-modal="true" aria-labelledby="template-lifecycle-title" className="bg-white rounded-lg shadow-xl max-w-lg w-full p-6">
+            <h2 id="template-lifecycle-title" className="text-lg font-bold mb-3">{lifecycleAction.kind === 'activate' ? 'Activate replacement template' : 'Create Dryer replacement'}</h2>
+            <p className="font-medium mb-3">{lifecycleAction.template.name}</p>
+            {lifecycleAction.kind === 'activate' ? <>
+              <p className="text-sm mb-3">This version will become available for new assignments. Previous available versions in this family will be retired. Existing job cards keep their original forms and can still be completed.</p>
+              {lifecycleAction.template.activation?.retiring.map(t => <p key={t._id} className="text-sm">Retire: {t.name} (V{t.version})</p>)}
+            </> : <p className="text-sm mb-3">Create a new inactive version with Parts Used in place of Items Booked to Job. The original definition, historical answers and existing job cards remain unchanged.</p>}
+            {error && <p role="alert" className="text-red-700 my-3">{error}</p>}
+            <div className="flex justify-end gap-3 mt-5">
+              <button type="button" disabled={lifecycleSaving} onClick={() => setLifecycleAction(null)} className="px-4 py-2 border rounded-lg">Cancel</button>
+              <button type="button" disabled={lifecycleSaving} onClick={confirmLifecycleAction} className="px-4 py-2 bg-[#0969a9] text-white rounded-lg">{lifecycleSaving ? 'Saving…' : lifecycleAction.kind === 'activate' ? 'Confirm activation' : 'Create inactive replacement'}</button>
+            </div>
+          </div>
+        </div>
+      )}
       <div className="max-w-[1500px] mx-auto">
         <div className="bg-white rounded-[8px] shadow-lg p-6 mb-6">
           <h1 className="text-2xl font-bold text-[#383838] mb-2 flex items-center gap-3">
@@ -420,17 +483,24 @@ export function JobCardTemplates() {
             <div className="mt-4 flex gap-2">
               <button
                 type="button"
-                onClick={() => setShowArchived(false)}
-                className={`px-3 py-1.5 rounded text-sm ${showArchived ? 'bg-gray-100 text-gray-700' : 'bg-[#0969a9] text-white'}`}
+                onClick={() => { setShowArchived(false); setShowInactiveVersions(false); }}
+                className={`px-3 py-1.5 rounded text-sm ${showArchived || showInactiveVersions ? 'bg-gray-100 text-gray-700' : 'bg-[#0969a9] text-white'}`}
               >
-                Active forms
+                Current templates
               </button>
+              {isSuperAdmin && <button
+                type="button"
+                onClick={() => { setShowArchived(false); setShowInactiveVersions(true); }}
+                className={`px-3 py-1.5 rounded text-sm ${!showArchived && showInactiveVersions ? 'bg-[#0969a9] text-white' : 'bg-gray-100 text-gray-700'}`}
+              >
+                Versions &amp; drafts
+              </button>}
               <button
                 type="button"
                 onClick={() => setShowArchived(true)}
                 className={`px-3 py-1.5 rounded text-sm ${showArchived ? 'bg-[#0969a9] text-white' : 'bg-gray-100 text-gray-700'}`}
               >
-                Archived forms
+                Historical versions
               </button>
             </div>
             <input
@@ -571,7 +641,7 @@ export function JobCardTemplates() {
                           <span className="flex shrink-0 gap-1">
                             {versionLabel(template) && (
                               <span className="text-xs font-semibold px-2 py-0.5 rounded bg-emerald-200 text-emerald-900">
-                                {versionLabel(template)}
+                                {versionLabel(template)}{template.isActive === false && <span className="ml-2 text-xs text-amber-800">Inactive configuration - not assignable</span>}
                               </span>
                             )}
                             <span className="text-xs font-semibold px-2 py-0.5 rounded bg-blue-200 text-blue-900">

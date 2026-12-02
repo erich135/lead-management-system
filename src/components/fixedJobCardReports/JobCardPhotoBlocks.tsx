@@ -58,17 +58,19 @@ function PhotoTile({ group, photo, position, photos }: PhotoTileProps) {
 interface PhotoGroupsProps {
   groups: PhotoQuestionGroup[];
   photos: JobCardPhotoRenderData;
+  sectionTitle?: string;
 }
 
-function PhotoGroups({ groups, photos }: PhotoGroupsProps) {
+function PhotoGroups({ groups, photos, sectionTitle }: PhotoGroupsProps) {
   return (
     <>
-      {groups.map((group) => {
+      {groups.map((group, groupIndex) => {
         const rows = chunk(group.photos, PHOTOS_PER_ROW);
         return (
           <div key={group.questionId} className="jcr-photo-group">
             {rows.map((row, rowIndex) => (
               <div key={rowIndex} className="jcr-block jcr-photo-row-block">
+                {groupIndex === 0 && rowIndex === 0 && sectionTitle && <div className="jcr-section-title">{sectionTitle}</div>}
                 {rowIndex === 0 && (
                   <div className="jcr-photo-head">
                     <span className="jcr-photo-question">{group.label}</span>
@@ -100,6 +102,7 @@ function PhotoGroups({ groups, photos }: PhotoGroupsProps) {
 interface PhotoSectionBlockProps {
   section: { id: string; title: string; type: string; fields?: Array<{ id: string; label: string; type: string }> };
   photos?: JobCardPhotoRenderData;
+  sectionTitle?: string;
 }
 
 /**
@@ -122,11 +125,11 @@ export function PhotoSectionBlock({ section, photos }: PhotoSectionBlockProps) {
  * Photograph groups to place inside an existing section block (questions that sit beside
  * ordinary answers). Renders nothing without photographs.
  */
-export function PhotoGroupsForSection({ section, photos }: PhotoSectionBlockProps) {
+export function PhotoGroupsForSection({ section, photos, sectionTitle }: PhotoSectionBlockProps) {
   if (!photos) return null;
   const groups = buildSectionPhotoGroups(section, photos.report);
   if (groups.length === 0) return null;
-  return <PhotoGroups groups={groups} photos={photos} />;
+  return <PhotoGroups groups={groups} photos={photos} sectionTitle={sectionTitle} />;
 }
 
 /**

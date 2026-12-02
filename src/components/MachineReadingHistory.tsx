@@ -1,3 +1,4 @@
+import { ReadingPhotoViewer } from './ReadingPhotoViewer';
 import { useEffect, useState } from 'react';
 import { History, AlertTriangle, CheckCircle2, XCircle, Clock } from 'lucide-react';
 import {
@@ -164,19 +165,7 @@ export function MachineReadingHistory({ machineId }: MachineReadingHistoryProps)
         </div>
       )}
 
-      {photoOpen && (
-        <div
-          className="fixed inset-0 bg-black/70 z-50 flex items-center justify-center p-4"
-          onClick={() => setPhotoOpen(null)}
-        >
-          <img
-            src={getMachineReadingPhotoUrl(photoOpen)}
-            alt="Reading"
-            className="max-w-full max-h-full rounded shadow-lg"
-            onClick={(e) => e.stopPropagation()}
-          />
-        </div>
-      )}
+      {photoOpen && <ReadingPhotoViewer submissionId={photoOpen} onClose={()=>setPhotoOpen(null)}/>}
     </div>
   );
 }

@@ -1,3 +1,4 @@
+import { MachineReadingFollowUpReport } from './MachineReadingFollowUpReport';
 /**
  * Reports component for displaying comprehensive user and customer analytics.
  * Split into User Performance Reports and Customer Reports sections.
@@ -77,7 +78,7 @@ interface ReportsProps {
   branches: any[];
 }
 
-type ReportTab = 'user-performance' | 'customer' | 'machine' | 'admin-activity';
+type ReportTab = 'user-performance' | 'customer' | 'machine' | 'admin-activity' | 'reading-follow-up';
 
 type UserRole = 'admin' | 'rep' | 'technician';
 
@@ -2180,6 +2181,7 @@ export function Reports({ statuses, branches }: ReportsProps) {
             <Wrench className="w-4 h-4 inline mr-2" />
             Machine Reports
           </button>
+          {(currentUser?.isSuperAdmin || currentUser?.role?.name === 'admin') && <button onClick={() => setActiveTab('reading-follow-up')} className={`px-4 py-3 font-semibold whitespace-nowrap border-b-2 ${activeTab==='reading-follow-up'?'border-ars-primary text-ars-primary':'border-transparent text-ars-body'}`}>Machine Reading Follow-Up Report</button>}
           <button
             onClick={() => setActiveTab('admin-activity')}
             className={`px-4 sm:px-6 py-3 font-semibold whitespace-nowrap shrink-0 transition-colors border-b-2 ${
@@ -4921,6 +4923,7 @@ export function Reports({ statuses, branches }: ReportsProps) {
       )}
 
       {/* Admin Activity Report */}
+      {activeTab === 'reading-follow-up' && <MachineReadingFollowUpReport />}
       {activeTab === 'admin-activity' && (
         <AdminActivityReport branches={branches} onOpenJob={setSelectedJob} />
       )}

@@ -1,3 +1,4 @@
+import { ReadingPhotoViewer } from './ReadingPhotoViewer';
 import { useEffect, useRef, useState } from 'react';
 import {
   CheckCircle2,
@@ -578,31 +579,7 @@ function PhotoModal({
   submission: MachineReadingSubmission;
   onClose: () => void;
 }) {
-  return (
-    <div
-      className="fixed inset-0 bg-black/70 z-50 flex items-center justify-center p-4"
-      onClick={onClose}
-    >
-      <div
-        className="bg-white rounded-lg max-w-3xl max-h-[90vh] overflow-auto"
-        onClick={(e) => e.stopPropagation()}
-      >
-        <img
-          src={getMachineReadingPhotoUrl(submission._id)}
-          alt="Hour meter reading"
-          className="max-w-full max-h-[80vh] object-contain"
-        />
-        <div className="p-3 flex justify-end">
-          <button
-            onClick={onClose}
-            className="px-3 py-1.5 border border-slate-300 rounded text-sm hover:bg-slate-50"
-          >
-            Close
-          </button>
-        </div>
-      </div>
-    </div>
-  );
+  return <ReadingPhotoViewer submissionId={submission._id} onClose={onClose}/>;
 }
 
 export default PendingMachineReadings;

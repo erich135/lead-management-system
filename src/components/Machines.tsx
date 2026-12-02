@@ -1,3 +1,4 @@
+import { MachineReadingTimestamps } from './MachineReadingTimestamps';
 import { useState, useEffect, useRef, useCallback } from 'react';
 import {
   getMachines,
@@ -333,6 +334,16 @@ export function Machines() {
     return () => clearTimeout(debounce);
   }, [loadMachines]);
 
+  useEffect(() => {
+    const refresh = (e: Event) => {
+      const d=(e as CustomEvent).detail;
+      setMachines(rows=>rows.map(m=>m._id===d.machineId?{...m,machineHours:d.hours}:m));
+      if (expandedMachineId===d.machineId) setEditForm(form=>({...form,machineHours:d.hours}));
+    };
+    window.addEventListener('ars-reading-captured',refresh);
+    return ()=>window.removeEventListener('ars-reading-captured',refresh);
+  }, [expandedMachineId]);
+
   // Load customers for filter dropdown
   useEffect(() => {
     const loadCustomers = async () => {
@@ -475,7 +486,7 @@ export function Machines() {
     if (!editingMachine || isRetiredMachine(editingMachine)) return;
     setSaving(true);
     try {
-      const payload: any = { ...editForm };
+      const payload: any = { ...editForm, expectedMachineVersion: (editingMachine as Machine & {__v?:number}).__v ?? 0 };
       // Promote customerId → customer field
       if (payload.customerId) {
         payload.customer = payload.customerId;
@@ -1370,6 +1381,7 @@ export function Machines() {
                 <div key={machine._id} className={`border-b border-slate-100 last:border-0 ${isExpanded ? 'bg-amber-50/40' : ''}`}>
                   {/* Row */}
                   <div
+                    data-machine-id={machine._id}
                     onClick={() => handleRowClick(machine)}
                     className={`grid grid-cols-12 gap-2 px-4 py-3.5 cursor-pointer hover:bg-slate-50 transition-colors items-center ${
                       isExpanded ? 'bg-amber-50/60 hover:bg-amber-50/80' : ''
@@ -1736,6 +1748,8 @@ export function Machines() {
                                       onChange={(e) => setEditForm({ ...editForm, machineHours: parseInt(e.target.value) || 0 })}
                                       className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm focus:ring-2 focus:ring-blue-500 focus:border-transparent"
                                     />
+                                    <p className="mt-1 text-xs text-slate-500">Editing hours here corrects stored data. Use Capture meter reading below for a new observation.</p>
+                                    <MachineReadingTimestamps machineId={machine._id} />
                                   </div>
                                   <div>
                                     <label className="block text-xs font-semibold text-slate-500 uppercase mb-1">Next Service Hours</label>
@@ -1975,6 +1989,7 @@ export function Machines() {
                                   <div>
                                     <div className="text-xs font-semibold text-slate-400 uppercase">Machine Hours</div>
                                     <div className="text-sm font-medium text-slate-800 mt-0.5">{machine.machineHours || 0}</div>
+                                    <MachineReadingTimestamps machineId={machine._id} />
                                   </div>
                                   <div>
                                     <div className="text-xs font-semibold text-slate-400 uppercase">Next Service Hours</div>

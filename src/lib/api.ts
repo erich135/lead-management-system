@@ -50,7 +50,7 @@ import type { MachineRSRMetadataUpdate } from './machineRsrMetadataEdit';
 /**
  * Hostname-aware API origin so LAN IP pages call the same host (not localhost).
  */
-function apiBase(): string {
+export function apiBase(): string {
   return resolveApiBaseUrl();
 }
 

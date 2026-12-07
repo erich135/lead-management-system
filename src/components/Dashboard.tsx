@@ -50,6 +50,7 @@ import {
   ScanLine,
   Gauge,
   Truck,
+  MoreHorizontal,
 } from 'lucide-react';
 import { LeadsList } from './LeadsList';
 import { LeadForm, type InspectionJobPrefill } from './LeadForm';
@@ -178,6 +179,7 @@ export function Dashboard({ view: initialView }: DashboardProps = {}) {
   const [selectedPriority, setSelectedPriority] = useState<'all' | 'critical' | 'warning' | 'info'>('all');
   const [leadsListRefreshKey, setLeadsListRefreshKey] = useState(0);
   const [isJobsMenuExpanded, setIsJobsMenuExpanded] = useState(false);
+  const [isMoreMenuExpanded, setIsMoreMenuExpanded] = useState(false);
   
   // Filter and sorting states
   const [filters, setFilters] = useState({
@@ -202,31 +204,45 @@ export function Dashboard({ view: initialView }: DashboardProps = {}) {
 
     // Add scroll listener for navigation shadow
     const handleScroll = () => {
-      // Show shadow when scrolled past the navigation bar (80px height)
-      setIsScrolled(window.scrollY > 80);
+      setIsScrolled(window.scrollY > 10);
     };
 
     window.addEventListener('scroll', handleScroll);
     return () => window.removeEventListener('scroll', handleScroll);
   }, []);
 
-  // Close Jobs menu when clicking outside
+  // Close Jobs / More menus when clicking outside or pressing Escape
   useEffect(() => {
     const handleClickOutside = (event: MouseEvent) => {
       const target = event.target as HTMLElement;
       if (!target.closest('.jobs-menu-container')) {
         setIsJobsMenuExpanded(false);
       }
+      if (!target.closest('.more-menu-container')) {
+        setIsMoreMenuExpanded(false);
+      }
+    };
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        setIsJobsMenuExpanded(false);
+        setIsMoreMenuExpanded(false);
+      }
     };
 
-    if (isJobsMenuExpanded) {
+    if (isJobsMenuExpanded || isMoreMenuExpanded) {
       document.addEventListener('mousedown', handleClickOutside);
-      return () => document.removeEventListener('mousedown', handleClickOutside);
+      document.addEventListener('keydown', handleKeyDown);
+      return () => {
+        document.removeEventListener('mousedown', handleClickOutside);
+        document.removeEventListener('keydown', handleKeyDown);
+      };
     }
-  }, [isJobsMenuExpanded]);
+  }, [isJobsMenuExpanded, isMoreMenuExpanded]);
 
-  // Scroll to top when view changes
+  // Scroll to top and close menus when view changes
   useEffect(() => {
+    setIsJobsMenuExpanded(false);
+    setIsMoreMenuExpanded(false);
     window.scrollTo(0, 0);
   }, [view]);
 
@@ -732,6 +748,40 @@ export function Dashboard({ view: initialView }: DashboardProps = {}) {
     return Array.from(descSet).sort();
   }
 
+  const isJobsActive =
+    view === 'leads' ||
+    view === 'deliveryNotes' ||
+    view === 'technicianActivity' ||
+    view === 'jobCardTemplates' ||
+    view === 'jobCardSubmissions' ||
+    view === 'partsReady' ||
+    view === 'techApp';
+  const isMoreActiveAtLg =
+    view === 'pendingSalesRequests' ||
+    view === 'salesProposalTool' ||
+    view === 'admin';
+  const isMoreActiveAtMd =
+    isMoreActiveAtLg ||
+    view === 'machines' ||
+    view === 'pendingReadings';
+  const moreBadgeAtLg = canOpenRepApprovals ? pendingSalesRequestsCount : 0;
+  const moreBadgeAtMd =
+    moreBadgeAtLg + (canAccessMachineReadingWorkflow(user) ? pendingReadingsCount : 0);
+
+  const navItemClass = (active: boolean) =>
+    `px-2.5 py-1.5 rounded-md font-medium text-xs transition-colors items-center gap-1.5 whitespace-nowrap ${
+      active
+        ? 'bg-[#f7c12b] text-[#383838] font-semibold shadow-sm'
+        : 'text-white/90 hover:text-white hover:bg-white/15'
+    }`;
+
+  const dropdownItemClass = (active: boolean) =>
+    `px-3.5 py-2 text-xs transition-colors flex items-center gap-2 whitespace-nowrap ${
+      active
+        ? 'bg-[#f7c12b]/25 text-[#383838] font-semibold'
+        : 'text-[#383838] hover:bg-slate-100'
+    }`;
+
   return (
     <div className="min-h-screen bg-white pb-20 md:pb-0">
       {(import.meta.env.VITE_API_BASE_URL || '').includes('localhost') ||
@@ -740,293 +790,344 @@ export function Dashboard({ view: initialView }: DashboardProps = {}) {
           Local test environment. API: {import.meta.env.VITE_API_BASE_URL}
         </div>
       ) : null}
-      {/* Desktop Navigation */}
-      <nav className={`sticky top-0 z-40 hidden md:block backdrop-blur-md bg-white ${isScrolled ? 'shadow-xl' : ''}`}>
-        {/* Subtle pattern overlay */}
-        <div className="absolute inset-0 opacity-10" style={{
-          backgroundImage: `url("data:image/svg+xml,%3Csvg width='40' height='40' viewBox='0 0 40 40' xmlns='http://www.w3.org/2000/svg'%3E%3Cg fill='%23ffffff' fill-opacity='0.1'%3E%3Cpath d='M20 20.5V18H0v-2h20v-2H0v-2h20v-2H0V8h20V6H0V4h20V2H0V0h22v20h2V0h2v20h2V0h2v20h2V0h2v20h2V0h2v22H0v-2h20zM0 20h2v20H0V20zm4 0h2v20H4V20zm4 0h2v20H8V20zm4 0h2v20h-2V20zm4 0h2v20h-2V20zm4 4h20v2H20v-2zm0 4h20v2H20v-2zm0 4h20v2H20v-2zm0 4h20v2H20v-2z'/%3E%3C/g%3E%3C/svg%3E")`,
-          backgroundRepeat: 'repeat'
-        }}></div>
-        
-        <div className="relative max-w-[1500px] mx-auto px-4 sm:px-6 lg:px-8">
-          <div className="flex justify-between items-center h-20">
-            {/* Logo Section */}
-            <div className="flex items-center gap-3 group">
-              <img src="/Logo.png" alt="ARS Logo" className="w-[180px] h-auto object-contain" />
-            </div>
+      {/* Desktop Navigation — Compact Two-Row ARS Header */}
+      <nav className={`sticky top-0 z-40 hidden md:block bg-white border-b border-slate-200 ${isScrolled ? 'shadow-md' : 'shadow-sm'}`}>
+        {/* Row 1: ARS Brand & Utility Bar */}
+        <div className="max-w-[1520px] mx-auto px-4 lg:px-6">
+          <div className="flex items-center justify-between gap-4 h-14">
+            {/* ARS Logo */}
+            <Link to="/dashboard" className="flex items-center shrink-0">
+              <img src="/Logo.png" alt="ARS Logo" className="h-9 w-auto object-contain" />
+            </Link>
 
-            {/* Navigation Pills */}
-            <div className="flex items-center gap-8 flex-1 justify-center">
-              <div className="hidden md:flex gap-2">
-                <Link
-                  to="/dashboard"
-                  className={`group relative px-4 py-2.5 rounded-[8px] font-medium text-sm transition-all duration-300 flex items-center gap-2 ${
-                    view === 'dashboard'
-                      ? 'bg-[#f7c12b] text-[#383838] shadow-lg scale-105 hover:brightness-95'
-                      : 'text-[#383838] hover:text-[#f7c12b]'
-                  }`}
-                >
-                  <LayoutDashboard className={`w-4 h-4 transition-transform ${view === 'dashboard' ? 'scale-110' : ''}`} />
-                  <span>Dashboard</span>
-                </Link>
-                {(isSuperAdmin || hasPermission('sales_leads.read')) && (
-                  <Link
-                    to="/sales-leads"
-                    className={`group relative px-4 py-2.5 rounded-[8px] font-medium text-sm transition-all duration-300 flex items-center gap-2 ${
-                      view === 'salesLeads'
-                        ? 'bg-[#f7c12b] text-[#383838] shadow-lg scale-105 hover:brightness-95'
-                        : 'text-[#383838] hover:text-[#f7c12b]'
-                    }`}
-                  >
-                    <User className={`w-4 h-4 transition-transform ${view === 'salesLeads' ? 'scale-110' : ''}`} />
-                    <span>Sales Leads</span>
-                  </Link>
-                )}
-                {/* Jobs Menu - Expandable for super admins / job card permissions */}
-                {showJobsDropdown ? (
-                  <div className="relative group jobs-menu-container">
-                    <button
-                      onClick={() => setIsJobsMenuExpanded(!isJobsMenuExpanded)}
-                      className={`group relative px-4 py-2.5 rounded-[8px] font-medium text-sm transition-all duration-300 flex items-center gap-2 ${
-                        view === 'leads' || view === 'deliveryNotes' || view === 'technicianActivity' || view === 'jobCardTemplates' || view === 'jobCardSubmissions' || view === 'partsReady' || view === 'techApp'
-                          ? 'bg-[#f7c12b] text-[#383838] shadow-lg scale-105 hover:brightness-95'
-                          : 'text-[#383838] hover:text-[#f7c12b]'
-                      }`}
-                    >
-                      <FileText className={`w-4 h-4 transition-transform ${view === 'leads' || view === 'deliveryNotes' || view === 'technicianActivity' || view === 'jobCardTemplates' || view === 'jobCardSubmissions' || view === 'partsReady' || view === 'techApp' ? 'scale-110' : ''}`} />
-                      <span>Jobs</span>
-                      {isJobsMenuExpanded ? (
-                        <ChevronUp className="w-3 h-3" />
-                      ) : (
-                        <ChevronDown className="w-3 h-3" />
-                      )}
-                    </button>
-                    {isJobsMenuExpanded && (
-                      <div className="absolute top-full left-0 mt-2 bg-white rounded-[8px] shadow-xl border border-gray-200 py-2 min-w-[200px] z-50">
-                        <Link
-                          to="/jobs"
-                          onClick={() => setIsJobsMenuExpanded(false)}
-                          className={`block px-4 py-2.5 text-sm transition-colors flex items-center gap-2 ${
-                            view === 'leads'
-                              ? 'bg-[#f7c12b]/20 text-[#383838] font-medium'
-                              : 'text-[#383838] hover:bg-gray-100'
-                          }`}
-                        >
-                          <FileText className="w-4 h-4" />
-                          <span>All Jobs</span>
-                        </Link>
-                        {(isSuperAdmin || hasPermission('job_card_templates.read')) && (
-                          <Link
-                            to="/parts-ready"
-                            onClick={() => setIsJobsMenuExpanded(false)}
-                            className={`block px-4 py-2.5 text-sm transition-colors flex items-center gap-2 ${
-                              view === 'partsReady'
-                                ? 'bg-[#f7c12b]/20 text-[#383838] font-medium'
-                                : 'text-[#383838] hover:bg-gray-100'
-                            }`}
-                          >
-                            <ClipboardList className="w-4 h-4" />
-                            <span>Parts Ready (Job Cards)</span>
-                          </Link>
-                        )}
-                        {(isSuperAdmin || hasPermission('job_card_templates.read')) && (
-                          <Link
-                            to="/job-card-templates"
-                            onClick={() => setIsJobsMenuExpanded(false)}
-                            className={`block px-4 py-2.5 text-sm transition-colors flex items-center gap-2 ${
-                              view === 'jobCardTemplates'
-                                ? 'bg-[#f7c12b]/20 text-[#383838] font-medium'
-                                : 'text-[#383838] hover:bg-gray-100'
-                            }`}
-                          >
-                            <ClipboardList className="w-4 h-4" />
-                            <span>Job Card Templates</span>
-                          </Link>
-                        )}
-                        {(isSuperAdmin || hasPermission('job_card_submissions.read')) && <Link to="/delivery-notes" onClick={() => setIsJobsMenuExpanded(false)} className={`px-4 py-2.5 text-sm transition-colors flex items-center gap-2 ${view === 'deliveryNotes' ? 'bg-[#f7c12b]/20 text-[#383838] font-medium' : 'text-[#383838] hover:bg-gray-100'}`}><Truck className="w-4 h-4" /><span>Delivery Notes</span></Link>}
-                        {isSuperAdmin && <Link to="/technician-activity" onClick={() => setIsJobsMenuExpanded(false)} className={`px-4 py-2.5 text-sm transition-colors flex items-center gap-2 ${view === 'technicianActivity' ? 'bg-[#f7c12b]/20 text-[#383838] font-medium' : 'text-[#383838] hover:bg-gray-100'}`}><Smartphone className="w-4 h-4" /><span>Technician Activity</span></Link>}
-                        {(isSuperAdmin || hasPermission('job_card_submissions.read')) && (
-                          <Link
-                            to="/job-card-submissions"
-                            onClick={() => setIsJobsMenuExpanded(false)}
-                            className={`block px-4 py-2.5 text-sm transition-colors flex items-center gap-2 ${
-                              view === 'jobCardSubmissions'
-                                ? 'bg-[#f7c12b]/20 text-[#383838] font-medium'
-                                : 'text-[#383838] hover:bg-gray-100'
-                            }`}
-                          >
-                            <FileText className="w-4 h-4" />
-                            <span>Job Card Submissions</span>
-                          </Link>
-                        )}
-                        {canViewTechApp && (
-                          <Link
-                            to="/tech-app"
-                            onClick={() => setIsJobsMenuExpanded(false)}
-                            className={`block px-4 py-2.5 text-sm transition-colors flex items-center gap-2 ${
-                              view === 'techApp'
-                                ? 'bg-[#f7c12b]/20 text-[#383838] font-medium'
-                                : 'text-[#383838] hover:bg-gray-100'
-                            }`}
-                          >
-                            <Smartphone className="w-4 h-4" />
-                            <span>Tech App</span>
-                          </Link>
-                        )}
-                      </div>
-                    )}
-                  </div>
-                ) : (
-                  <Link
-                    to="/jobs"
-                    className={`group relative px-4 py-2.5 rounded-[8px] font-medium text-sm transition-all duration-300 flex items-center gap-2 ${
-                      view === 'leads'
-                        ? 'bg-[#f7c12b] text-[#383838] shadow-lg scale-105 hover:brightness-95'
-                        : 'text-[#383838] hover:text-[#f7c12b]'
-                    }`}
-                  >
-                    <FileText className={`w-4 h-4 transition-transform ${view === 'leads' ? 'scale-110' : ''}`} />
-                    <span>Jobs</span>
-                  </Link>
-                )}
-                {(isSuperAdmin || hasPermission('reports.read')) && (
-                  <Link
-                    to="/reports"
-                    className={`group relative px-4 py-2.5 rounded-[8px] font-medium text-sm transition-all duration-300 flex items-center gap-2 ${
-                      view === 'reports'
-                        ? 'bg-[#f7c12b] text-[#383838] shadow-lg scale-105 hover:brightness-95'
-                        : 'text-[#383838] hover:text-[#f7c12b]'
-                    }`}
-                  >
-                    <BarChart3 className={`w-4 h-4 transition-transform ${view === 'reports' ? 'scale-110' : ''}`} />
-                    <span>Reports</span>
-                  </Link>
-                )}
-                <Link
-                  to="/diary"
-                  className={`group relative px-4 py-2.5 rounded-[8px] font-medium text-sm transition-all duration-300 flex items-center gap-2 ${
-                    view === 'diary'
-                      ? 'bg-[#f7c12b] text-[#383838] shadow-lg scale-105 hover:brightness-95'
-                      : 'text-[#383838] hover:text-[#f7c12b]'
-                  }`}
-                >
-                  <Calendar className={`w-4 h-4 transition-transform ${view === 'diary' ? 'scale-110' : ''}`} />
-                  <span>Diary</span>
-                </Link>
-                <Link
-                  to="/activities"
-                  className={`group relative px-4 py-2.5 rounded-[8px] font-medium text-sm transition-all duration-300 flex items-center gap-2 ${
-                    view === 'activities'
-                      ? 'bg-[#f7c12b] text-[#383838] shadow-lg scale-105 hover:brightness-95'
-                      : 'text-[#383838] hover:text-[#f7c12b]'
-                  }`}
-                >
-                  <Clock className={`w-4 h-4 transition-transform ${view === 'activities' ? 'scale-110' : ''}`} />
-                  <span>Activities</span>
-                </Link>
-                <Link
-                    to="/machines"
-                    className={`group relative px-4 py-2.5 rounded-[8px] font-medium text-sm transition-all duration-300 flex items-center gap-2 ${
-                      view === 'machines'
-                        ? 'bg-[#f7c12b] text-[#383838] shadow-lg scale-105 hover:brightness-95'
-                        : 'text-[#383838] hover:text-[#f7c12b]'
-                    }`}
-                  >
-                    <Cog className={`w-4 h-4 transition-transform ${view === 'machines' ? 'scale-110' : ''}`} />
-                    <span>Machines</span>
-                  </Link>
-                {canAccessMachineReadingWorkflow(user) && (
-                  <Link
-                    to="/pending-machine-readings"
-                    className={`group relative px-4 py-2.5 rounded-[8px] font-medium text-sm transition-all duration-300 flex items-center gap-2 ${
-                      view === 'pendingReadings'
-                        ? 'bg-[#f7c12b] text-[#383838] shadow-lg scale-105 hover:brightness-95'
-                        : 'text-[#383838] hover:text-[#f7c12b]'
-                    }`}
-                  >
-                    <ScanLine className={`w-4 h-4 transition-transform ${view === 'pendingReadings' ? 'scale-110' : ''}`} />
-                    <span>QR Readings</span>
-                    {pendingReadingsCount > 0 && (
-                      <span className="ml-1 inline-flex items-center justify-center min-w-[18px] h-[18px] px-1 bg-red-500 text-white text-[10px] font-bold rounded-full">
-                        {pendingReadingsCount > 9 ? '9+' : pendingReadingsCount}
-                      </span>
-                    )}
-                  </Link>
-                )}
-                {canOpenRepApprovals && (
-                  <Link
-                    to="/pending-sales-requests"
-                    className={`group relative px-4 py-2.5 rounded-[8px] font-medium text-sm transition-all duration-300 flex items-center gap-2 ${
-                      view === 'pendingSalesRequests'
-                        ? 'bg-[#f7c12b] text-[#383838] shadow-lg scale-105 hover:brightness-95'
-                        : 'text-[#383838] hover:text-[#f7c12b]'
-                    }`}
-                  >
-                    <ClipboardList className={`w-4 h-4 transition-transform ${view === 'pendingSalesRequests' ? 'scale-110' : ''}`} />
-                    <span>Rep Approvals</span>
-                    {pendingSalesRequestsCount > 0 && (
-                      <span className="ml-1 inline-flex items-center justify-center min-w-[18px] h-[18px] px-1 bg-red-500 text-white text-[10px] font-bold rounded-full">
-                        {pendingSalesRequestsCount > 9 ? '9+' : pendingSalesRequestsCount}
-                      </span>
-                    )}
-                  </Link>
-                )}
-                <Link
-                  to={SALES_PROPOSAL_TOOL_PATH}
-                  className={`group relative px-4 py-2.5 rounded-[8px] font-medium text-sm transition-all duration-300 flex items-center gap-2 ${
-                    view === 'salesProposalTool'
-                      ? 'bg-[#f7c12b] text-[#383838] shadow-lg scale-105 hover:brightness-95'
-                      : 'text-[#383838] hover:text-[#f7c12b]'
-                  }`}
-                >
-                  <Gauge className={`w-4 h-4 transition-transform ${view === 'salesProposalTool' ? 'scale-110' : ''}`} />
-                  <span>{SALES_PROPOSAL_TOOL_LABEL}</span>
-                </Link>
-                {isSuperAdmin && (
-                  <Link
-                    to="/admin"
-                    className={`group relative px-4 py-2.5 rounded-[8px] font-medium text-sm transition-all duration-300 flex items-center gap-2 ${
-                      view === 'admin'
-                        ? 'bg-[#f7c12b] text-[#383838] shadow-lg scale-105 hover:brightness-95'
-                        : 'text-[#383838] hover:text-[#f7c12b]'
-                    }`}
-                  >
-                    <Shield className={`w-4 h-4 transition-transform ${view === 'admin' ? 'scale-110' : ''}`} />
-                    <span>System Admin</span>
-                  </Link>
-                )}
-              </div>
-            </div>
-            
             {/* Right Side Actions */}
-            <div className="flex items-center gap-3">
+            <div className="flex items-center gap-2 shrink-0">
               {/* Support Ticket Button */}
-              <div className="relative top-0">
+              <div className="relative">
                 <SupportTicketButton />
               </div>
 
               {/* Notification Bell - in-app notifications */}
               <NotificationBell onOpenPanel={() => setShowNotificationPanel(true)} />
 
-              {/* User Profile */}
-              <div className="flex items-center gap-3 pl-4 border-l border-white/20">
+              {/* User Profile & Logout */}
+              <div className="flex items-center gap-2 pl-2.5 ml-1 border-l border-slate-200">
                 <button
                   type="button"
                   onClick={() => setShowProfileSettings(true)}
-                  className="text-right rounded-[8px] px-2 py-1 hover:bg-gray-100 transition-colors"
-                  title="Profile settings"
+                  className="text-right rounded-lg px-2 py-1 hover:bg-slate-100 transition-colors whitespace-nowrap"
+                  title={`Profile settings · Version ${ARS_APP_BUILD}`}
                 >
-                  <p className="text-sm font-semibold text-[#383838]">{user?.fullName || 'User'}</p>
-                  <p className="text-xs text-[#383838]/70 capitalize">{user?.role?.name || 'user'} · Settings</p>
-                  <p className="text-[11px] text-[#383838]/60">Version {ARS_APP_BUILD}</p>
+                  <p className="text-xs font-bold text-[#383838] leading-tight">{user?.fullName || 'User'}</p>
+                  <p className="text-[11px] text-[#383838]/75 leading-tight capitalize">
+                    {(user?.role?.name || 'user').replace(/_/g, ' ')} · Settings
+                  </p>
+                  <p className="text-[10px] text-[#383838]/55 leading-tight">v{ARS_APP_BUILD}</p>
                 </button>
                 <button
+                  type="button"
                   onClick={signOut}
-                  className="p-2.5 bg-gray-100 hover:bg-gray-200 rounded-[8px] transition-all duration-300 hover:scale-105 group"
+                  className="p-2 bg-slate-100 hover:bg-[#0969a9] text-[#0969a9] hover:text-white rounded-lg transition-colors"
                   title="Sign out"
+                  aria-label="Sign out"
                 >
-                  <LogOut className="w-5 h-5 text-[#0969a9] transition-transform group-hover:scale-110" />
+                  <LogOut className="w-4 h-4" />
                 </button>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        {/* Row 2: Full-Width ARS Corporate Blue Navigation Bar */}
+        <div className="bg-[#0969a9] border-t border-[#085a91]">
+          <div className="max-w-[1520px] mx-auto px-4 lg:px-6">
+            <div className="flex items-center gap-1 py-1.5">
+              <Link
+                to="/dashboard"
+                className={`flex ${navItemClass(view === 'dashboard')}`}
+              >
+                <LayoutDashboard className="w-3.5 h-3.5 shrink-0" />
+                <span>Dashboard</span>
+              </Link>
+              {(isSuperAdmin || hasPermission('sales_leads.read')) && (
+                <Link
+                  to="/sales-leads"
+                  className={`flex ${navItemClass(view === 'salesLeads')}`}
+                >
+                  <User className="w-3.5 h-3.5 shrink-0" />
+                  <span>Sales Leads</span>
+                </Link>
+              )}
+              {/* Jobs Menu - Expandable for super admins / job card permissions */}
+              {showJobsDropdown ? (
+                <div className="relative jobs-menu-container">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setIsMoreMenuExpanded(false);
+                      setIsJobsMenuExpanded(!isJobsMenuExpanded);
+                    }}
+                    aria-expanded={isJobsMenuExpanded}
+                    className={`flex ${navItemClass(isJobsActive)}`}
+                  >
+                    <FileText className="w-3.5 h-3.5 shrink-0" />
+                    <span>Jobs</span>
+                    {isJobsMenuExpanded ? (
+                      <ChevronUp className="w-3 h-3 shrink-0" />
+                    ) : (
+                      <ChevronDown className="w-3 h-3 shrink-0" />
+                    )}
+                  </button>
+                  {isJobsMenuExpanded && (
+                    <div className="absolute top-full left-0 mt-1.5 bg-white rounded-lg shadow-xl border border-slate-200 py-1.5 min-w-[215px] z-50">
+                      <Link
+                        to="/jobs"
+                        onClick={() => setIsJobsMenuExpanded(false)}
+                        className={dropdownItemClass(view === 'leads')}
+                      >
+                        <FileText className="w-3.5 h-3.5 shrink-0" />
+                        <span>All Jobs</span>
+                      </Link>
+                      {(isSuperAdmin || hasPermission('job_card_templates.read')) && (
+                        <Link
+                          to="/parts-ready"
+                          onClick={() => setIsJobsMenuExpanded(false)}
+                          className={dropdownItemClass(view === 'partsReady')}
+                        >
+                          <ClipboardList className="w-3.5 h-3.5 shrink-0" />
+                          <span>Parts Ready (Job Cards)</span>
+                        </Link>
+                      )}
+                      {(isSuperAdmin || hasPermission('job_card_templates.read')) && (
+                        <Link
+                          to="/job-card-templates"
+                          onClick={() => setIsJobsMenuExpanded(false)}
+                          className={dropdownItemClass(view === 'jobCardTemplates')}
+                        >
+                          <ClipboardList className="w-3.5 h-3.5 shrink-0" />
+                          <span>Job Card Templates</span>
+                        </Link>
+                      )}
+                      {(isSuperAdmin || hasPermission('job_card_submissions.read')) && (
+                        <Link
+                          to="/delivery-notes"
+                          onClick={() => setIsJobsMenuExpanded(false)}
+                          className={dropdownItemClass(view === 'deliveryNotes')}
+                        >
+                          <Truck className="w-3.5 h-3.5 shrink-0" />
+                          <span>Delivery Notes</span>
+                        </Link>
+                      )}
+                      {isSuperAdmin && (
+                        <Link
+                          to="/technician-activity"
+                          onClick={() => setIsJobsMenuExpanded(false)}
+                          className={dropdownItemClass(view === 'technicianActivity')}
+                        >
+                          <Smartphone className="w-3.5 h-3.5 shrink-0" />
+                          <span>Technician Activity</span>
+                        </Link>
+                      )}
+                      {(isSuperAdmin || hasPermission('job_card_submissions.read')) && (
+                        <Link
+                          to="/job-card-submissions"
+                          onClick={() => setIsJobsMenuExpanded(false)}
+                          className={dropdownItemClass(view === 'jobCardSubmissions')}
+                        >
+                          <FileText className="w-3.5 h-3.5 shrink-0" />
+                          <span>Job Card Submissions</span>
+                        </Link>
+                      )}
+                      {canViewTechApp && (
+                        <Link
+                          to="/tech-app"
+                          onClick={() => setIsJobsMenuExpanded(false)}
+                          className={dropdownItemClass(view === 'techApp')}
+                        >
+                          <Smartphone className="w-3.5 h-3.5 shrink-0" />
+                          <span>Tech App</span>
+                        </Link>
+                      )}
+                    </div>
+                  )}
+                </div>
+              ) : (
+                <Link
+                  to="/jobs"
+                  className={`flex ${navItemClass(view === 'leads')}`}
+                >
+                  <FileText className="w-3.5 h-3.5 shrink-0" />
+                  <span>Jobs</span>
+                </Link>
+              )}
+              {(isSuperAdmin || hasPermission('reports.read')) && (
+                <Link
+                  to="/reports"
+                  className={`flex ${navItemClass(view === 'reports')}`}
+                >
+                  <BarChart3 className="w-3.5 h-3.5 shrink-0" />
+                  <span>Reports</span>
+                </Link>
+              )}
+              <Link
+                to="/diary"
+                className={`flex ${navItemClass(view === 'diary')}`}
+              >
+                <Calendar className="w-3.5 h-3.5 shrink-0" />
+                <span>Diary</span>
+              </Link>
+              <Link
+                to="/activities"
+                className={`flex ${navItemClass(view === 'activities')}`}
+              >
+                <Clock className="w-3.5 h-3.5 shrink-0" />
+                <span>Activities</span>
+              </Link>
+              <Link
+                to="/machines"
+                className={`hidden lg:flex ${navItemClass(view === 'machines')}`}
+              >
+                <Cog className="w-3.5 h-3.5 shrink-0" />
+                <span>Machines</span>
+              </Link>
+              {canAccessMachineReadingWorkflow(user) && (
+                <Link
+                  to="/pending-machine-readings"
+                  className={`hidden lg:flex ${navItemClass(view === 'pendingReadings')}`}
+                >
+                  <ScanLine className="w-3.5 h-3.5 shrink-0" />
+                  <span>QR Readings</span>
+                  {pendingReadingsCount > 0 && (
+                    <span className="inline-flex items-center justify-center min-w-[16px] h-[16px] px-1 bg-red-500 text-white text-[10px] font-bold rounded-full">
+                      {pendingReadingsCount > 9 ? '9+' : pendingReadingsCount}
+                    </span>
+                  )}
+                </Link>
+              )}
+              {canOpenRepApprovals && (
+                <Link
+                  to="/pending-sales-requests"
+                  className={`hidden xl:flex ${navItemClass(view === 'pendingSalesRequests')}`}
+                >
+                  <ClipboardList className="w-3.5 h-3.5 shrink-0" />
+                  <span>Rep Approvals</span>
+                  {pendingSalesRequestsCount > 0 && (
+                    <span className="inline-flex items-center justify-center min-w-[16px] h-[16px] px-1 bg-red-500 text-white text-[10px] font-bold rounded-full">
+                      {pendingSalesRequestsCount > 9 ? '9+' : pendingSalesRequestsCount}
+                    </span>
+                  )}
+                </Link>
+              )}
+              <Link
+                to={SALES_PROPOSAL_TOOL_PATH}
+                title={SALES_PROPOSAL_TOOL_LABEL}
+                className={`hidden xl:flex ${navItemClass(view === 'salesProposalTool')}`}
+              >
+                <Gauge className="w-3.5 h-3.5 shrink-0" />
+                <span>Sales Proposals</span>
+              </Link>
+              {isSuperAdmin && (
+                <Link
+                  to="/admin"
+                  className={`hidden xl:flex ${navItemClass(view === 'admin')}`}
+                >
+                  <Shield className="w-3.5 h-3.5 shrink-0" />
+                  <span>System Admin</span>
+                </Link>
+              )}
+
+              {/* Responsive Overflow Menu for narrower desktop widths (768px–1279px, incl. 1024px) */}
+              <div className="relative more-menu-container xl:hidden ml-auto">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setIsJobsMenuExpanded(false);
+                    setIsMoreMenuExpanded(!isMoreMenuExpanded);
+                  }}
+                  aria-expanded={isMoreMenuExpanded}
+                  className={`flex ${navItemClass(isMoreActiveAtLg)} ${
+                    !isMoreActiveAtLg && isMoreActiveAtMd ? 'max-lg:bg-[#f7c12b] max-lg:text-[#383838] max-lg:font-semibold max-lg:shadow-sm' : ''
+                  }`}
+                >
+                  <MoreHorizontal className="w-3.5 h-3.5 shrink-0" />
+                  <span>More</span>
+                  {moreBadgeAtLg > 0 && (
+                    <span className="hidden lg:inline-flex items-center justify-center min-w-[16px] h-[16px] px-1 bg-red-500 text-white text-[10px] font-bold rounded-full">
+                      {moreBadgeAtLg > 9 ? '9+' : moreBadgeAtLg}
+                    </span>
+                  )}
+                  {moreBadgeAtMd > 0 && (
+                    <span className="inline-flex lg:hidden items-center justify-center min-w-[16px] h-[16px] px-1 bg-red-500 text-white text-[10px] font-bold rounded-full">
+                      {moreBadgeAtMd > 9 ? '9+' : moreBadgeAtMd}
+                    </span>
+                  )}
+                  {isMoreMenuExpanded ? (
+                    <ChevronUp className="w-3 h-3 shrink-0" />
+                  ) : (
+                    <ChevronDown className="w-3 h-3 shrink-0" />
+                  )}
+                </button>
+                {isMoreMenuExpanded && (
+                  <div className="absolute top-full right-0 mt-1.5 bg-white rounded-lg shadow-xl border border-slate-200 py-1.5 min-w-[205px] z-50">
+                    <Link
+                      to="/machines"
+                      onClick={() => setIsMoreMenuExpanded(false)}
+                      className={`lg:hidden ${dropdownItemClass(view === 'machines')}`}
+                    >
+                      <Cog className="w-3.5 h-3.5 shrink-0" />
+                      <span>Machines</span>
+                    </Link>
+                    {canAccessMachineReadingWorkflow(user) && (
+                      <Link
+                        to="/pending-machine-readings"
+                        onClick={() => setIsMoreMenuExpanded(false)}
+                        className={`lg:hidden ${dropdownItemClass(view === 'pendingReadings')}`}
+                      >
+                        <ScanLine className="w-3.5 h-3.5 shrink-0" />
+                        <span>QR Readings</span>
+                        {pendingReadingsCount > 0 && (
+                          <span className="ml-auto inline-flex items-center justify-center min-w-[16px] h-[16px] px-1 bg-red-500 text-white text-[10px] font-bold rounded-full">
+                            {pendingReadingsCount > 9 ? '9+' : pendingReadingsCount}
+                          </span>
+                        )}
+                      </Link>
+                    )}
+                    {canOpenRepApprovals && (
+                      <Link
+                        to="/pending-sales-requests"
+                        onClick={() => setIsMoreMenuExpanded(false)}
+                        className={dropdownItemClass(view === 'pendingSalesRequests')}
+                      >
+                        <ClipboardList className="w-3.5 h-3.5 shrink-0" />
+                        <span>Rep Approvals</span>
+                        {pendingSalesRequestsCount > 0 && (
+                          <span className="ml-auto inline-flex items-center justify-center min-w-[16px] h-[16px] px-1 bg-red-500 text-white text-[10px] font-bold rounded-full">
+                            {pendingSalesRequestsCount > 9 ? '9+' : pendingSalesRequestsCount}
+                          </span>
+                        )}
+                      </Link>
+                    )}
+                    <Link
+                      to={SALES_PROPOSAL_TOOL_PATH}
+                      title={SALES_PROPOSAL_TOOL_LABEL}
+                      onClick={() => setIsMoreMenuExpanded(false)}
+                      className={dropdownItemClass(view === 'salesProposalTool')}
+                    >
+                      <Gauge className="w-3.5 h-3.5 shrink-0" />
+                      <span>Sales Proposals</span>
+                    </Link>
+                    {isSuperAdmin && (
+                      <Link
+                        to="/admin"
+                        onClick={() => setIsMoreMenuExpanded(false)}
+                        className={dropdownItemClass(view === 'admin')}
+                      >
+                        <Shield className="w-3.5 h-3.5 shrink-0" />
+                        <span>System Admin</span>
+                      </Link>
+                    )}
+                  </div>
+                )}
               </div>
             </div>
           </div>
@@ -1046,7 +1147,7 @@ export function Dashboard({ view: initialView }: DashboardProps = {}) {
             onClick={() => setShowNotifications(false)}
           ></div>
           <div 
-            className="absolute top-[70px] right-[64px] w-96 bg-white rounded-[8px] shadow-2xl border border-gray-200 py-4 max-h-96 overflow-y-auto z-[70] backdrop-blur-md"
+            className="absolute top-[104px] right-[64px] w-96 bg-white rounded-[8px] shadow-2xl border border-gray-200 py-4 max-h-96 overflow-y-auto z-[70] backdrop-blur-md"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="px-4 pb-3 border-b border-gray-200 mb-2">

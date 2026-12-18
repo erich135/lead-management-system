@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../contexts/AuthContext';
 import { EditReportDetails } from './EditReportDetails';
@@ -15,6 +15,21 @@ import {
   getJobs,
   type Job,
 } from '../lib/api';
+
+export function inspectionLinkLabel(item: InspectionListItem): string {
+  if (item.associationCorrection) return item.associationCorrection.machineUnlinked ? 'Machine needed' : 'Linked';
+  if (!item.customer && !item.machine) return 'Customer and machine needed';
+  if (!item.customer) return 'Customer needed';
+  return item.machine ? 'Linked' : 'Machine needed';
+}
+
+function InspectionLinkStatus({ item }: { item: InspectionListItem }) {
+  const label = inspectionLinkLabel(item);
+  return <span className={`inline-block rounded px-2 py-1 text-xs font-semibold ${label === 'Linked'
+    ? 'bg-emerald-50 text-emerald-800' : 'bg-amber-100 text-amber-900'}`}>
+    {label === 'Linked' ? 'Customer and machine linked' : label}
+  </span>;
+}
 
 function inspectionPhotosPending(inspection: InspectionListItem): boolean {
   if (inspection.photosPending) return true;
@@ -56,10 +71,14 @@ export function InspectionReports({ archived = false }: { archived?: boolean }) 
   const [total, setTotal] = useState(0);
   const [page, setPage] = useState(1);
   const [search, setSearch] = useState('');
+  const requestId = useRef(0);
+  const [requiresLinking, setRequiresLinking] = useState(false);
+  const [reviewRequired,setReviewRequired]=useState(false);
   const [linked, setLinked] = useState<'' | 'yes' | 'no'>('');
   const [from, setFrom] = useState('');
   const [to, setTo] = useState('');
   const [message, setMessage] = useState('');
+  const [photoBusy, setPhotoBusy] = useState<string | null>(null);
   const [archiveTarget, setArchiveTarget] = useState<InspectionListItem | null>(null);
   const [linkTarget, setLinkTarget] = useState<InspectionListItem | null>(null);
   const [jobSearch, setJobSearch] = useState('');
@@ -70,8 +89,10 @@ export function InspectionReports({ archived = false }: { archived?: boolean }) 
   const [createTarget, setCreateTarget] = useState<InspectionListItem | null>(null);
 
   const load = async () => {
+    const id = ++requestId.current;
     try {
       const result = await listInspections({
+        requiresLinking, reviewRequired, summaryOnly: true,
         search: search.trim(),
         linked,
         from: from ? new Date(`${from}T00:00:00`).toISOString() : '',
@@ -81,16 +102,24 @@ export function InspectionReports({ archived = false }: { archived?: boolean }) 
         sortBy: 'date',
         sortOrder: 'desc',
       });
+      if (requestId.current !== id) return;
+      if (page > 1 && !result.inspections?.length) {
+        setPage(Math.max(1, Math.ceil((result.pagination?.total || 0) / 25)));
+        return;
+      }
       setInspections(result.inspections || []);
       setTotal(result.pagination?.total || result.inspections?.length || 0);
     } catch (error) {
+      if (requestId.current !== id) return;
+      setInspections([]);
+      setTotal(0);
       setMessage(error instanceof Error ? error.message : 'Inspections could not be loaded');
     }
   };
 
   useEffect(() => {
     void load();
-  }, [archived, page, linked, from, to, search]);
+  }, [archived, page, linked, from, to, search, reviewRequired, requiresLinking]);
 
   useEffect(() => {
     if (!linkTarget) return;
@@ -115,6 +144,7 @@ export function InspectionReports({ archived = false }: { archived?: boolean }) 
   }, [jobSearch, linkTarget]);
 
   const createFollowUp = (inspection: InspectionListItem) => {
+    if(inspection.reviewState==='required'){setMessage('Office review must be completed before follow-up work.');return;}
     if (inspection.followUpJob?._id) {
       setMessage(`Already linked to ${inspection.followUpJob.jobNumber || 'a job'}. Open that job to print the inspection.`);
       return;
@@ -130,6 +160,7 @@ export function InspectionReports({ archived = false }: { archived?: boolean }) 
   };
 
   const openLink = (inspection: InspectionListItem) => {
+    if(inspection.reviewState==='required'){setMessage('Office review must be completed before follow-up work.');return;}
     setLinkTarget(inspection);
     setJobSearch('');
     setSelectedJob(null);
@@ -160,62 +191,82 @@ export function InspectionReports({ archived = false }: { archived?: boolean }) 
   };
 
   return (
-    <div className="bg-white rounded-[8px] shadow-lg p-6 mb-6">
+    <div className="bg-white rounded-[8px] shadow-lg p-3 sm:p-6 mb-6">
       <h2 className="text-xl font-bold text-[#383838] mb-2">{archived ? 'Archived inspections' : 'Inspections'}</h2>
       <p className="text-sm text-slate-600 mb-4">
         {archived
           ? 'Archived inspections keep their answers, signatures, photos and linked jobs.'
           : 'Submitted inspections stay here even if no follow-up job is created.'}
       </p>
-      <div className="mb-4 flex flex-wrap gap-2">
-        <input value={search} onChange={(event) => { setPage(1); setSearch(event.target.value); }} placeholder="Search reference, customer, serial or asset" className="rounded-lg border border-slate-300 px-3 py-2 text-sm" />
-        <select value={linked} onChange={(event) => { setPage(1); setLinked(event.target.value as '' | 'yes' | 'no'); }} className="rounded-lg border border-slate-300 px-3 py-2 text-sm">
-          <option value="">Linked and not linked</option>
+      <div className="mb-4 flex flex-wrap items-center gap-2 [&>input]:min-w-0 [&>input]:max-w-full [&>select]:max-w-full">
+        <input value={search} onChange={(event) => { setPage(1); setSearch(event.target.value); }} placeholder="Search reference, customer, serial or asset" className="w-full sm:w-[22rem] rounded-lg border border-slate-300 px-3 py-2 text-sm" />
+        <select aria-label="Follow-up job" value={linked} onChange={(event) => { setPage(1); setLinked(event.target.value as '' | 'yes' | 'no'); }} className="rounded-lg border border-slate-300 px-3 py-2 text-sm">
+          <option value="">All job statuses</option>
           <option value="yes">Linked to a job</option>
-          <option value="no">Not linked</option>
+          <option value="no">No linked job</option>
         </select>
         <input type="date" value={from} onChange={(event) => { setPage(1); setFrom(event.target.value); }} aria-label="Submitted from" className="rounded-lg border border-slate-300 px-3 py-2 text-sm" />
         <input type="date" value={to} onChange={(event) => { setPage(1); setTo(event.target.value); }} aria-label="Submitted to" className="rounded-lg border border-slate-300 px-3 py-2 text-sm" />
-        <button type="button" className="text-sm font-semibold text-[#0969a9]" onClick={() => { setSearch(''); setLinked(''); setFrom(''); setTo(''); setPage(1); }}>Clear filters</button>
+        <button type="button" className="text-sm font-semibold text-[#0969a9]" onClick={() => { setSearch(''); setLinked(''); setRequiresLinking(false); setReviewRequired(false); setFrom(''); setTo(''); setPage(1); }}>Clear filters</button>
         <span className="text-sm text-slate-500">{total} matching</span>
       </div>
+      <div className="mb-3 flex flex-wrap gap-4 text-sm">
+        <label className="flex items-center gap-2 font-semibold">
+          <input type="checkbox" checked={requiresLinking} onChange={event => { setRequiresLinking(event.target.checked); setPage(1); }} />
+          Requires linking
+        </label>
+        <label className="flex items-center gap-2"><input type="checkbox" checked={reviewRequired} onChange={event=>{setReviewRequired(event.target.checked);setPage(1);}}/> Office review required</label>
+      </div>
       {message ? <p className="text-sm mb-3 text-[#075a8f]">{message}</p> : null}
-      <div className="overflow-x-auto">
-        <table className="w-full text-sm">
-          <thead>
-            <tr className="text-left text-slate-500">
-              <th className="py-2">Inspection</th>
-              <th>Customer / site</th>
-              <th>Reporter</th>
-              <th>Date</th>
-              <th></th>
+      <div className="overflow-x-auto rounded-lg border border-slate-200">
+        <table className="w-full text-left text-sm max-lg:block">
+          <thead className="bg-slate-100 text-slate-600 max-lg:sr-only">
+            <tr className="[&>th]:px-3 [&>th]:py-2.5 [&>th]:font-semibold">
+              <th scope="col" className="w-px">Inspection</th>
+              <th scope="col">Customer / site</th>
+              <th scope="col" className="w-[14%]">Reporter</th>
+              <th scope="col" className="w-32">Date</th>
+              <th scope="col" className="w-[42%]">Actions</th>
             </tr>
           </thead>
-          <tbody>
+          <tbody className="max-lg:block">
             {inspections.map((inspection) => (
-              <tr key={inspection._id} className="border-t border-slate-100">
-                <td className="py-2 font-semibold">{inspection.referenceNumber || 'Inspection'}</td>
-                <td>
-                  <div>{inspection.siteLabel || 'Not captured'}</div>
+              <tr
+                key={inspection._id}
+                className="border-t border-slate-300 odd:bg-white even:bg-[#f3f8fd] hover:!bg-[#e4f2fd] focus-within:!bg-[#e4f2fd] max-lg:grid max-lg:grid-cols-2 max-lg:gap-y-1 max-lg:p-3 lg:[&>td]:px-3 lg:[&>td]:py-2"
+              >
+                <th scope="row" className="whitespace-nowrap font-semibold text-slate-900 lg:px-3 lg:py-2">{inspection.referenceNumber || 'Inspection'}{inspection.reviewState==='required'?<div role="status" className="text-amber-800 text-xs whitespace-normal">Office review required: {inspection.templateEvidence?.reason || 'Original evidence retained'}</div>:inspection.templateEvidence?.superseded?<div className="text-xs">Earlier approved template version</div>:null}</th>
+                <td className="space-y-0.5 [overflow-wrap:anywhere] max-lg:col-span-2">
+                  <div className="font-medium">{inspection.siteLabel || 'Not captured'}</div>
+                  <InspectionLinkStatus item={inspection} />
+                  {inspection.technicianProposal && <details><summary>Original technician proposal</summary><div>{String(inspection.technicianProposal.siteLabel || 'Site not captured')}</div>{Object.entries((inspection.technicianProposal.reportInformation || {}) as Record<string,unknown>).filter(([,value])=>['string','number','boolean'].includes(typeof value)).map(([label,value])=><div key={label}>{label}: {String(value)}</div>)}</details>}
                   {inspection.associationCorrection ? (
                     <>
                       <div className="text-xs text-[#075a8f]">Corrected customer: {inspection.associationCorrection.effectiveCustomerName}</div>
                       <div className="text-xs text-[#075a8f]">Corrected machine: {inspection.associationCorrection.effectiveMachineLabel}</div>
                     </>
                   ) : null}
-                  {inspectionMachineLabel(inspection) ? (
+                  {!inspection.associationCorrection && inspectionMachineLabel(inspection) ? (
                     <div className="text-xs text-slate-500">{inspectionMachineLabel(inspection)}</div>
                   ) : null}
                 </td>
-                <td>{`${inspection.reporter?.firstName || ''} ${inspection.reporter?.lastName || ''}`.trim()}</td>
-                <td>{formatOfficeDate(inspection.serverReceivedAt)}</td>
-                <td className="py-2">
-                  <div className="flex flex-wrap items-center gap-8">
+                <td className="[overflow-wrap:anywhere] max-lg:col-span-2">
+                  <span className="mr-2 text-xs font-semibold text-slate-600 lg:hidden">Reporter</span>
+                  {`${inspection.reporter?.firstName || ''} ${inspection.reporter?.lastName || ''}`.trim()}
+                </td>
+                <td className="tabular-nums max-lg:col-start-2 max-lg:row-start-1 max-lg:text-right max-lg:text-xs">{formatOfficeDate(inspection.serverReceivedAt)}</td>
+                <td
+                  aria-label={`Actions for ${inspection.referenceNumber || 'inspection'}`}
+                  className="text-[13px] max-lg:col-span-2 max-lg:mt-1 max-lg:border-t max-lg:border-slate-200 max-lg:pt-1 [&_button]:min-h-7 [&_button]:text-left [&_button:hover]:underline [&_button:focus-visible]:underline"
+                >
+                  <div className="flex flex-wrap items-center gap-x-4 gap-y-0.5">
                     <button type="button" className="text-[#0969a9] font-semibold" onClick={() => void openInspectionPrint(inspection._id).catch((error) => setMessage(error instanceof Error ? error.message : 'The inspection could not be opened'))}>
                       View & Print
                     </button>
                     {isAdmin && <button type="button" className="text-[#0969a9] font-semibold" onClick={() => setDetailsTarget(inspection._id)}>Edit Report Details</button>}
                     {isAdmin && <button type="button" className="text-[#0969a9] font-semibold" onClick={() => setAssociationTarget(inspection)}>Correct Customer / Machine</button>}
+                  </div>
+                  <div className="flex flex-wrap items-center gap-x-4 gap-y-0.5">
                     {archived ? (
                       <button type="button" className="text-[#383838] font-semibold" onClick={() => void restoreInspection(inspection._id).then(load).catch((error) => setMessage(error instanceof Error ? error.message : 'The inspection could not be restored'))}>
                         Restore
@@ -231,22 +282,25 @@ export function InspectionReports({ archived = false }: { archived?: boolean }) 
                         <button type="button" className="text-[#383838] font-semibold" onClick={() => setArchiveTarget(inspection)}>
                           Archive
                         </button>
-                        <label className="text-[#0969a9] font-semibold cursor-pointer">
-                          Add photos
+                        <label className="flex min-h-7 items-center text-[#0969a9] font-semibold cursor-pointer hover:underline focus-within:underline focus-within:outline">
+                          {photoBusy === inspection._id ? "Preparing and uploading…" : "Add photos"}
                           <input
+                            disabled={photoBusy !== null}
                             type="file"
                             accept="image/jpeg,image/png,image/webp"
-                            className="hidden"
+                            className="sr-only"
                             onChange={(event) => {
                               const file = event.target.files?.[0];
                               event.target.value = '';
                               if (!file) return;
+                              setPhotoBusy(inspection._id);
                               void uploadOfficeInspectionPhoto(inspection._id, file)
                                 .then(() => {
                                   setMessage(`Photo attached to ${inspection.referenceNumber || 'the inspection'}.`);
                                   return load();
                                 })
-                                .catch((error) => setMessage(error instanceof Error ? error.message : 'The photo could not be attached'));
+                                .catch((error) => setMessage(error instanceof Error ? error.message : 'The photo could not be attached'))
+                                .finally(() => setPhotoBusy(null));
                             }}
                           />
                         </label>
@@ -270,7 +324,7 @@ export function InspectionReports({ archived = false }: { archived?: boolean }) 
       <div className="mt-3 flex items-center gap-3 text-sm">
         <button type="button" disabled={page <= 1} className="font-semibold disabled:opacity-40" onClick={() => setPage((current) => Math.max(1, current - 1))}>Previous</button>
         <span>Page {page}</span>
-        <button type="button" disabled={inspections.length < 25} className="font-semibold disabled:opacity-40" onClick={() => setPage((current) => current + 1)}>Next</button>
+        <button type="button" disabled={page * 25 >= total} className="font-semibold disabled:opacity-40" onClick={() => setPage((current) => current + 1)}>Next</button>
       </div>
       {detailsTarget && <EditReportDetails kind="inspection" id={detailsTarget} onClose={() => setDetailsTarget(null)} onSaved={load} />}
       {associationTarget && <InspectionAssociationCorrection inspection={associationTarget} onClose={() => setAssociationTarget(null)} onSaved={load} />}

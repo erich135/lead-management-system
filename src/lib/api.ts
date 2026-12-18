@@ -4571,6 +4571,10 @@ export async function fetchJobCardPhotoBlob(submissionId: string, clientPhotoId:
  * Gets all job card submissions.
  */
 export interface InspectionListItem {
+  machine?: { _id?: string } | null;
+  reviewState?: 'accepted' | 'required';
+  templateEvidence?: { reason?: string; superseded?: boolean };
+  technicianProposal?: { siteLabel?: string; reportInformation?: Record<string, unknown> };
   _id: string;
   referenceNumber?: string;
   siteLabel: string;
@@ -4597,6 +4601,9 @@ export interface InspectionListItem {
 }
 
 export async function listInspections(params?: {
+  requiresLinking?: boolean;
+  reviewRequired?: boolean;
+  summaryOnly?: boolean;
   search?: string;
   linked?: 'yes' | 'no' | '';
   from?: string;
@@ -4615,6 +4622,9 @@ export async function listInspections(params?: {
   if (params?.officeArchived) search.set('officeArchived', params.officeArchived);
   if (params?.sortBy) search.set('sortBy', params.sortBy);
   if (params?.sortOrder) search.set('sortOrder', params.sortOrder);
+  if (params?.requiresLinking) search.set('requiresLinking', 'true');
+  if (params?.reviewRequired) search.set('reviewRequired', 'true');
+  if (params?.summaryOnly) search.set('summaryOnly', 'true');
   const qs = search.toString();
   return apiRequest(`/api/inspections${qs ? `?${qs}` : ''}`);
 }

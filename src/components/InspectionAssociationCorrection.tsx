@@ -19,6 +19,7 @@ export function InspectionAssociationCorrection({ inspection, onClose, onSaved }
   const [search, setSearch] = useState('');
   const [customers, setCustomers] = useState<Customer[]>([]);
   const [customer, setCustomer] = useState<Customer | null>(null);
+  const [loadingMachines, setLoadingMachines] = useState(false);
   const [machines, setMachines] = useState<Array<{ _id: string; label: string; officeArchived: boolean }>>([]);
   const [machineId, setMachineId] = useState<string | null>(null);
   const [machineChosen, setMachineChosen] = useState(false);
@@ -38,12 +39,13 @@ export function InspectionAssociationCorrection({ inspection, onClose, onSaved }
   }, [inspection._id]);
 
   useEffect(() => {
-    if (search.trim().length < 2) { setCustomers([]); return; }
+    if (customer || search.trim().length < 2) { setCustomers([]); return; }
+    let active = true;
     const timer = window.setTimeout(() => {
-      void getCustomers({ search: search.trim(), limit: 8 }).then((result) => setCustomers(result.customers || [])).catch(() => setCustomers([]));
+      void getCustomers({ search: search.trim(), limit: 8 }).then((result) => active && setCustomers(result.customers || [])).catch(() => { if (active) setCustomers([]); });
     }, 250);
-    return () => window.clearTimeout(timer);
-  }, [search]);
+    return () => { active = false; window.clearTimeout(timer); };
+  }, [search, customer]);
 
   const chooseCustomer = (next: Customer) => {
     setCustomer(next);
@@ -51,8 +53,20 @@ export function InspectionAssociationCorrection({ inspection, onClose, onSaved }
     setCustomers([]);
     setMachineId(null);
     setMachineChosen(false);
-    void getInspectionAssociationMachines(inspection._id, next._id).then((result) => setMachines(result.machines || [])).catch((err) => setError(err instanceof Error ? err.message : 'Machines could not be loaded'));
+    setMachines([]);
+    setError('');
+    setLoadingMachines(true);
   };
+
+  useEffect(() => {
+    if (!customer) return;
+    let active = true;
+    void getInspectionAssociationMachines(inspection._id, customer._id)
+      .then(result => { if (active) setMachines(result.machines || []); })
+      .catch(err => { if (active) setError(err instanceof Error ? err.message : 'Machines could not be loaded'); })
+      .finally(() => { if (active) setLoadingMachines(false); });
+    return () => { active = false; };
+  }, [customer, inspection._id]);
 
   const save = async () => {
     const trimmed = reason.trim();
@@ -77,13 +91,15 @@ export function InspectionAssociationCorrection({ inspection, onClose, onSaved }
       <h2 className="text-xl font-bold">Correct Customer / Machine</h2>
       <p className="my-2 text-sm text-gray-600">Original submission: {original}. This does not change the inspection record, linked job, or machine hours.</p>
       {error && <p role="alert" className="my-2 text-sm text-red-700">{error}</p>}
-      <label className="block text-sm">Search customer<input className="mt-1 w-full rounded border p-2" value={search} onChange={(event) => { setSearch(event.target.value); setCustomer(null); }} placeholder="Registered name or trading name" /></label>
+      <label className="block text-sm">Search customer<input className="mt-1 w-full rounded border p-2" value={search} onChange={(event) => { setSearch(event.target.value); setCustomer(null); setCustomers([]); setMachines([]); setMachineChosen(false); setMachineId(null); }} placeholder="Registered name or trading name" /></label>
       {customers.length > 0 && <div className="mt-1 max-h-36 overflow-auto rounded border">{customers.map((item) => <button key={item._id} type="button" className="block w-full px-3 py-2 text-left text-sm hover:bg-slate-50" onClick={() => chooseCustomer(item)}>{item.matchedAlias ? `${item.name} — ${item.matchedAlias}` : item.name}</button>)}</div>}
       {customer && <div className="mt-3">
         <p className="text-sm font-semibold">Machines for {customer.name}</p>
         <button type="button" className={`mt-1 block w-full rounded border px-3 py-2 text-left text-sm ${machineChosen && !machineId ? 'bg-[#e8f4fc]' : ''}`} onClick={() => { setMachineId(null); setMachineChosen(true); }}>Leave machine unlinked</button>
         {machines.map((item) => <button key={item._id} type="button" className={`mt-1 block w-full rounded border px-3 py-2 text-left text-sm ${machineId === item._id ? 'bg-[#e8f4fc]' : ''}`} onClick={() => { setMachineId(item._id); setMachineChosen(true); }}>{item.label}</button>)}
-        {!machines.length && <p className="mt-1 text-sm text-gray-500">No eligible machines are registered for this customer. Create one in Machine Management, or leave the machine unlinked.</p>}
+        {loadingMachines && <p role="status">Loading machines...</p>}
+        {machineChosen && !machineId && <p className="text-sm text-amber-800">This inspection will stay in Requires linking until a machine is selected.</p>}
+        {!loadingMachines && !error && !machines.length && <p className="mt-1 text-sm text-gray-500">No eligible machines are registered for this customer. Create one in Machine Management, or leave the machine unlinked.</p>}
       </div>}
       <label className="mt-3 block text-sm">Reason<textarea className="mt-1 w-full rounded border p-2" maxLength={1000} value={reason} onChange={(event) => setReason(event.target.value)} /></label>
       <div className="mt-4 flex gap-3">

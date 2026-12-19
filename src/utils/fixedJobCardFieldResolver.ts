@@ -93,11 +93,6 @@ export function createFixedJobCardFieldResolver(
     }
     return getFieldDisplayValue(valueMap, field.id);
   };
-  const resolve = (field: TemplateFieldRef): string => {
-    const value = resolveValue(field);
-    return Object.prototype.hasOwnProperty.call(answerOverrides, field.id) || Object.prototype.hasOwnProperty.call(officeFieldOverrides, field.id) ? `${value} †` : value;
-  };
-
   /**
    * Returns checklist status cell content (pass / fail / N/A, number, or text).
    */
@@ -134,7 +129,7 @@ export function createFixedJobCardFieldResolver(
     return null;
   };
 
-  return { valueMap, resolve, resolveChecklistStatus, resolveChecklistComment, resolveSignatureImage, isFieldChecked };
+  return { valueMap, resolve: resolveValue, resolveChecklistStatus, resolveChecklistComment, resolveSignatureImage, isFieldChecked };
 }
 
 export type FixedJobCardFieldResolver = ReturnType<typeof createFixedJobCardFieldResolver>;

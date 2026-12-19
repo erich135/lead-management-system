@@ -4,6 +4,7 @@
  */
 
 import { resolveApiBaseUrl } from './resolveApiBaseUrl';
+import { openInspectionViewer } from './inspectionViewer';
 import { openReportDocument } from './openReportDocument';
 import type { TechnicianActivityResult } from './technicianActivity';
 import type { StoredReadingSchedule } from './readingReminderSchedule';
@@ -2258,11 +2259,13 @@ export async function restoreMachine(id: string): Promise<{ machine: Machine }> 
 export async function relinkMachineToCustomer(
   machineId: string,
   customerId: string,
+  expectedMachineVersion: number,
+  expectedUpdatedAt: string | null,
   preserveAsLocation = true,
 ): Promise<{ machine: Machine }> {
   return apiRequest(`/api/machines/${machineId}/relink`, {
     method: 'PUT',
-    body: JSON.stringify({ customerId, preserveAsLocation }),
+    body: JSON.stringify({ customerId, preserveAsLocation, expectedMachineVersion, expectedUpdatedAt }),
   });
 }
 
@@ -2447,6 +2450,10 @@ export interface User {
     isActive: boolean;
   };
   permissions: string[];
+  /** Stored direct grants; absent on an older API. Never infer from effective permissions. */
+  directPermissions?: string[];
+  rolePermissions?: string[];
+  grantRevision?: string;
   branches?: {
     _id: string;
     name: string;
@@ -2616,10 +2623,10 @@ export async function deleteUser(id: string): Promise<void> {
 /**
  * Updates user permissions.
  */
-export async function updateUserPermissions(id: string, permissions: string[]): Promise<{ user: User }> {
+export async function updateUserPermissions(id: string, permissions: string[], grantRevision: string): Promise<{ user: User }> {
   return apiRequest(`/api/users/${id}/permissions`, {
     method: 'PUT',
-    body: JSON.stringify({ permissions }),
+    body: JSON.stringify({ permissions, grantRevision }),
   });
 }
 
@@ -4691,33 +4698,47 @@ export async function linkInspectionJob(id: string, jobId: string): Promise<{ jo
   });
 }
 
-export async function openInspectionPrint(id: string): Promise<void> {
-  const token = getAuthToken();
-  await openReportDocument({
-    blockedMessage: 'Allow pop-ups to open the inspection report',
-    loadHtml: async () => {
-      const response = await fetch(`${apiBase()}/api/inspections/${id}/print`, {
-        headers: token ? { Authorization: `Bearer ${token}` } : {},
-      });
-      if (!response.ok) throw new Error('The inspection could not be opened');
-      return response.text();
-    },
-    prepare: (popup) => {
-      const print = popup.document.getElementById('print-report');
-      if (print) { print.textContent = 'Print'; print.title = 'Browser printing keeps the existing full-size photograph layout'; }
-      const save = popup.document.createElement('button');
-      save.type = 'button'; save.className = 'no-print'; save.textContent = 'Download PDF (optimised)';
-      save.title = 'Compact PDF photograph copies. Full-resolution originals remain available in Office.';
-      save.style.cssText = 'margin:16px 8px;padding:10px 16px;font-weight:700;background:#0969a9;color:white;border:0;border-radius:8px';
-      print?.after(save);
-      save.addEventListener('click', async () => {
-        save.disabled = true; save.textContent = 'Preparing PDF...';
-        try {
-          const { downloadOptimizedOfficePdf } = await import('../utils/optimizedOfficePdf');
-          await downloadOptimizedOfficePdf(popup.document.body, `${popup.document.title}.pdf`, true);
-        } catch (error) { popup.alert(error instanceof Error ? error.message : 'PDF export failed'); }
-        finally { save.disabled = false; save.textContent = 'Download PDF (optimised)'; }
-      });
+export interface InspectionReviewSummary {
+  referenceNumber: string;
+  reason: string;
+  templateName: string;
+  templateVersion: string;
+  answerCount: number;
+  photoCount: number;
+  blockers: string[];
+  token: string;
+}
+
+async function inspectionReviewRequest<T>(id: string, options: RequestInit): Promise<T> {
+  const controller = new AbortController();
+  const timer = window.setTimeout(() => controller.abort(), 45000);
+  try {
+    return await apiRequest<T>(`/api/inspections/${encodeURIComponent(id)}/review`, {
+      ...options, signal: controller.signal, cache: 'no-store',
+    });
+  } finally {
+    window.clearTimeout(timer);
+  }
+}
+
+export function getInspectionReview(id: string) {
+  return inspectionReviewRequest<InspectionReviewSummary>(id, {});
+}
+
+export function releaseInspection(id: string, token: string, reason: string) {
+  return inspectionReviewRequest<{ reviewState: 'accepted'; referenceNumber: string }>(id, {
+    method: 'POST', body: JSON.stringify({ token, reason, confirmed: true }),
+  });
+}
+
+export async function openInspectionPrint(id: string, onReady?: (photos: number, legacyPhotos: number) => void): Promise<void> {
+  return openInspectionViewer({
+    onReady,
+    reportUrl: `${apiBase()}/api/inspections/${encodeURIComponent(id)}`,
+    token: getAuthToken,
+    exportPdf: async (body, filename) => {
+      const { downloadOptimizedOfficePdf } = await import('../utils/optimizedOfficePdf');
+      await downloadOptimizedOfficePdf(body, filename, true);
     },
   });
 }
@@ -4743,6 +4764,27 @@ export async function getJobCardSubmissions(params?: {
   if (params?.sortOrder) search.set('sortOrder', params.sortOrder);
   const qs = search.toString();
   return apiRequest(`/api/job-card-submissions${qs ? `?${qs}` : ''}`);
+}
+
+export type DeliveryCorrectionValues = { orderReference: string; comments: string };
+export interface DeliveryAmendments {
+  reference: string;
+  revision: number;
+  original: DeliveryCorrectionValues;
+  effective: DeliveryCorrectionValues;
+  history: Array<{
+    revision: number;
+    createdAt: string;
+    reason: string;
+    administrator: { name: string };
+    changes: Array<{ field: keyof DeliveryCorrectionValues; previousValue: string; newValue: string }>;
+  }>;
+}
+export function getDeliveryAmendments(id: string): Promise<DeliveryAmendments> {
+  return apiRequest('/api/delivery-notes/' + id + '/amendments', { cache: 'no-store' });
+}
+export function saveDeliveryAmendment(id: string, revision: number, values: Partial<DeliveryCorrectionValues>, reason: string): Promise<{ revision: number }> {
+  return apiRequest('/api/delivery-notes/' + id + '/amendments', { method: 'POST', body: JSON.stringify({ revision, values, reason }) });
 }
 
 export interface DeliveryNoteListItem {

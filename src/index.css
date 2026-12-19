@@ -1564,18 +1564,15 @@
 }
 
 @media print {
-  body:has(.checklist-reading-report) * {
-    visibility: hidden;
-  }
-
-  .checklist-reading-report,
-  .checklist-reading-report * {
-    visibility: visible;
+  /* The checklist is a body portal. Exclude the long readings list from page layout. */
+  body:has(> .checklist-reading-report) > :not(.checklist-reading-report) {
+    display: none !important;
   }
 
   .checklist-reading-report {
-    position: absolute !important;
-    inset: 0;
+    position: static !important;
+    inset: auto;
+    height: auto;
     overflow: visible !important;
     background: white !important;
   }
@@ -1588,6 +1585,7 @@
     box-shadow: none !important;
     margin: 0 !important;
     max-width: none !important;
+    overflow-wrap: anywhere;
   }
 
   .checklist-report-item,

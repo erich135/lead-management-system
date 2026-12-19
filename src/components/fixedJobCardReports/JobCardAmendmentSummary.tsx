@@ -12,14 +12,8 @@ export function JobCardCorrectionHistoryView({ history }: { history: JobCardCorr
 }
 
 export function JobCardAmendmentSummary({ details, originalView }: { details?: OfficeReportPresentation; originalView: boolean }) {
-  if (!details?.revision) return null;
-  return <section className="jcr-block jcr-amendment-summary" data-job-card-amendment="">
-    <h2>{originalView ? 'Rendering of retained original submission' : `Amended Job Card — revision ${details.revision}`}</h2>
-    <p>This is a newly rendered copy, not the original issued PDF. Original signatures and photographs are retained evidence; the signatures do not attest to administrator amendments.</p>
-    {!originalView && <>
-      <p>† marks a corrected displayed answer. Structured Parts Used and checklist amendments are identified in the history below.</p>
-      <p>Corrected fields: {[...Object.keys(details.overrides || {}), ...Object.keys(details.answerOverrides || {}), ...(details.notesOverride !== undefined ? ['Notes'] : [])].join(', ')}</p>
-      {details.history ? <JobCardCorrectionHistoryView history={details.history} /> : <p>Complete correction history, administrator and reasons are available to authorised Office administrators.</p>}
-    </>}
-  </section>;
+  if (originalView || !details?.revision) return null;
+  return <p className="jcr-note" style={{ breakInside: 'avoid' }}>
+    Revision {details.revision}. Signatures apply to the original submission only.
+  </p>;
 }

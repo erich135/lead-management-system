@@ -1,4 +1,5 @@
-import { useEffect } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { Printer, X } from 'lucide-react';
 import { getMachineReadingPhotoUrl } from '../lib/api';
 import type { ChecklistReportDocument } from './officeReadingReview';
@@ -18,12 +19,40 @@ function formatWhen(value: string): string {
 }
 
 /** Screen and browser-print view of one approved checklist. There is no separate PDF download. */
-export function ChecklistReadingReport({ submissionId, report, printOnOpen, onClose }: ChecklistReadingReportProps) {
+export function ChecklistReadingReport(props: ChecklistReadingReportProps) {
+  const [attempt, setAttempt] = useState(0);
+  // Keep the report outside the paginated list so that printing can remove the app from layout.
+  return createPortal(
+    <ReportSheet key={`${props.submissionId}:${attempt}`} {...props} retry={() => setAttempt(n => n + 1)} />,
+    document.body,
+  );
+}
+
+function ReportSheet({ submissionId, report, printOnOpen, onClose, retry }: ChecklistReadingReportProps & { retry: () => void }) {
+  const sheet = useRef<HTMLElement>(null);
+  const [photoUrl] = useState(() => getMachineReadingPhotoUrl(submissionId));
+  const [images, setImages] = useState<'loading' | 'ready' | 'failed'>('loading');
+
   useEffect(() => {
-    if (!printOnOpen) return;
-    const timer = window.setTimeout(() => window.print(), 50);
-    return () => window.clearTimeout(timer);
-  }, [printOnOpen]);
+    let active = true;
+    const finish = (result: 'ready' | 'failed') => {
+      if (!active) return;
+      active = false;
+      window.clearTimeout(timeout);
+      setImages(result);
+    };
+    const timeout = window.setTimeout(() => finish('failed'), 30000);
+    const assets = Array.from(sheet.current!.querySelectorAll('img'));
+    Promise.all(assets.map(image => image.decode())).then(() => finish('ready'), () => finish('failed'));
+    return () => {
+      active = false;
+      window.clearTimeout(timeout);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (printOnOpen && images === 'ready') window.print();
+  }, [printOnOpen, images]);
 
   return (
     <div className="checklist-reading-report fixed inset-0 z-50 overflow-auto bg-slate-100">
@@ -32,8 +61,9 @@ export function ChecklistReadingReport({ submissionId, report, printOnOpen, onCl
         <div className="flex items-center gap-2">
           <button
             type="button"
+            disabled={images !== 'ready'}
             onClick={() => window.print()}
-            className="inline-flex items-center gap-1 rounded bg-[#383838] px-3 py-1.5 text-sm font-medium text-white"
+            className="inline-flex items-center gap-1 rounded bg-[#383838] px-3 py-1.5 text-sm font-medium text-white disabled:opacity-50"
           >
             <Printer className="h-4 w-4" /> Print
           </button>
@@ -46,7 +76,14 @@ export function ChecklistReadingReport({ submissionId, report, printOnOpen, onCl
           </button>
         </div>
       </div>
-      <article className="checklist-report-sheet mx-auto my-6 max-w-3xl bg-white p-8 text-slate-900 shadow">
+      {images === 'loading' && <p role="status" className="p-3 text-center">Preparing the logo and hour-meter photograph…</p>}
+      {images === 'failed' && (
+        <div role="alert" className="bg-amber-50 p-3 text-center text-amber-950">
+          Printing paused. The logo or hour-meter photograph could not be loaded.{' '}
+          <button type="button" className="font-semibold underline print:hidden" onClick={retry}>Retry images</button>
+        </div>
+      )}
+      <article ref={sheet} className="checklist-report-sheet mx-auto my-6 max-w-3xl bg-white p-8 text-slate-900 shadow">
         <img src="/Logo.png" alt="Air Rotary Services" className="mb-4 h-12 w-auto object-contain" />
         <h1 className="text-xl font-bold">Generator Checklist Report</h1>
         <p className="mt-1 text-sm text-slate-600">Air Rotary Services</p>

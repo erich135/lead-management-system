@@ -109,6 +109,13 @@ export function Machines() {
   const canVerifyReadings = canAccessMachineReadingWorkflow(user);
   const canManageMachines = isSuperAdmin || hasPermission('machines.manage');
 
+  // An Office user linked to a technician retains their Office permissions.
+  const canWriteMachine = canManageMachines && (isSuperAdmin || user?.role?.name?.trim().toLowerCase() !== 'technician');
+  const editable = (machine: Machine) => canWriteMachine && machine.dbStatus === 'active'
+    && !isRetiredMachine(machine) && !isOfficeArchivedMachine(machine);
+  const canRelinkCash = (machine: Machine) => isSuperAdmin && editable(machine)
+    && !machine.customer && !!machine.cashCustomer?.trim();
+
   // Machine list state
   const [machines, setMachines] = useState<Machine[]>([]);
   const [loading, setLoading] = useState(true);
@@ -231,11 +238,14 @@ export function Machines() {
   const [actionMessage, setActionMessage] = useState<string | null>(null);
 
   const handleRelink = async () => {
-    if (!relinkMachine || !relinkCustomerId || isRetiredMachine(relinkMachine)) return;
+    if (!relinkMachine || !relinkCustomerId || !canRelinkCash(relinkMachine)) return;
     setRelinkSaving(true);
     setRelinkError(null);
     try {
-      const response = await relinkMachineToCustomer(relinkMachine._id, relinkCustomerId);
+      const response = await relinkMachineToCustomer(
+        relinkMachine._id, relinkCustomerId, (relinkMachine as Machine & { __v?: number }).__v ?? 0,
+        relinkMachine.updatedAt ?? null,
+      );
       setMachines(prev => prev.map(machine => (
         machine._id === relinkMachine._id ? { ...machine, ...response.machine } : machine
       )));
@@ -439,7 +449,7 @@ export function Machines() {
   };
 
   const handleEdit = (machine: Machine) => {
-    if (isRetiredMachine(machine)) return;
+    if (!editable(machine)) return;
     setEditingMachine(machine);
     setWhatsAppTestResult(null);
     setEditForm({
@@ -483,18 +493,17 @@ export function Machines() {
   };
 
   const handleSave = async () => {
-    if (!editingMachine || isRetiredMachine(editingMachine)) return;
+    if (!editingMachine || !editable(editingMachine)) return;
     setSaving(true);
     try {
       const payload: any = { ...editForm, expectedMachineVersion: (editingMachine as Machine & {__v?:number}).__v ?? 0 };
-      // Promote customerId → customer field
-      if (payload.customerId) {
-        payload.customer = payload.customerId;
-        delete payload.cashCustomer; // customer takes precedence
-      } else {
-        delete payload.customer;
-      }
+      payload.expectedUpdatedAt = editingMachine.updatedAt ?? null;
+      // The ordinary form edits machine details only.
       delete payload.customerId;
+      delete payload.customer;
+      delete payload.cashCustomer;
+      delete payload.ownershipType;
+      delete payload.isRental;
       // Clean empty strings
       if (!payload.assetNumber) delete payload.assetNumber;
       if (!payload.machineType) delete payload.machineType;
@@ -507,7 +516,6 @@ export function Machines() {
       if (payload.whatsAppNumber) payload.whatsAppNumber = payload.whatsAppNumber.trim();
       payload.readingFrequencyDays = Number(payload.readingFrequencyDays) || 30;
       Object.assign(payload, readingScheduleEditPayload(reminderScheduleDraft, editingMachine));
-      if (!payload.cashCustomer) delete payload.cashCustomer;
       if (!payload.currentLocation) delete payload.currentLocation;
       // Load Hours: blank clears the value (null); otherwise send the number as entered (0 and decimals allowed).
       payload.loadHours = loadHoursPayload(payload.loadHours);
@@ -530,6 +538,7 @@ export function Machines() {
   };
 
   const handleCreate = async () => {
+    if (!canWriteMachine) return;
     setCreating(true);
     setCreateError(null);
     try {
@@ -1103,7 +1112,7 @@ export function Machines() {
             </p>
           </div>
           <div className="flex items-center gap-2">
-            {isSuperAdmin && (
+            {canWriteMachine && (
               <button
                 onClick={() => setShowCreateModal(true)}
                 className="flex items-center justify-center gap-2 w-40 h-14 px-3 bg-gradient-to-r from-amber-500 to-amber-600 text-white rounded-lg hover:from-amber-600 hover:to-amber-700 shadow-sm transition-all text-sm font-medium text-center leading-tight"
@@ -1368,7 +1377,7 @@ export function Machines() {
             {/* Table Body */}
             {machines.map((machine) => {
               const isExpanded = expandedMachineId === machine._id;
-              const isEditing = editingMachine?._id === machine._id;
+              const isEditing = editingMachine?._id === machine._id && editable(machine);
               const custType = getCustomerType(machine);
               const isReadOnlyMachine = isRetiredMachine(machine);
               const officeArchived = isOfficeArchivedMachine(machine);
@@ -1382,6 +1391,15 @@ export function Machines() {
                   {/* Row */}
                   <div
                     data-machine-id={machine._id}
+                    role="button"
+                    tabIndex={0}
+                    aria-expanded={isExpanded}
+                    onKeyDown={(event) => {
+                      if (event.key === 'Enter' || event.key === ' ') {
+                        event.preventDefault();
+                        if (!event.repeat) handleRowClick(machine);
+                      }
+                    }}
                     onClick={() => handleRowClick(machine)}
                     className={`grid grid-cols-12 gap-2 px-4 py-3.5 cursor-pointer hover:bg-slate-50 transition-colors items-center ${
                       isExpanded ? 'bg-amber-50/60 hover:bg-amber-50/80' : ''
@@ -1489,7 +1507,7 @@ export function Machines() {
                           <div className="flex items-center gap-2">
                             {!isEditing ? (
                               <>
-                               {!isReadOnlyMachine && !officeArchived && (
+                               {editable(machine) && (
                               <button
                                 onClick={(e) => { e.stopPropagation(); handleEdit(machine); }}
                                 className="flex items-center gap-1.5 px-3 py-1.5 text-sm bg-blue-600 text-white rounded-lg hover:bg-blue-700 transition-colors"
@@ -1525,7 +1543,7 @@ export function Machines() {
                                   Restore
                                 </button>
                                )}
-                               {!isReadOnlyMachine && !officeArchived && machine.cashCustomer && (
+                               {canRelinkCash(machine) && (
                                 <button
                                   onClick={(e) => {
                                     e.stopPropagation();
@@ -1680,52 +1698,12 @@ export function Machines() {
                                 </select>
                               </div>
                               <div>
-                                <label className="block text-xs font-semibold text-slate-500 uppercase mb-1">Unit Ownership</label>
-                                <select
-                                  value={(editForm as any).ownershipType || 'customer'}
-                                  onChange={(e) => setEditForm({ ...editForm, ownershipType: e.target.value as 'customer' | 'ars_rental' } as any)}
-                                  className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm focus:ring-2 focus:ring-blue-500 focus:border-transparent bg-white"
-                                >
-                                  <option value="customer">Customer's Own Machine</option>
-                                  <option value="ars_rental">ARS Rental Unit</option>
-                                </select>
+                                <p className="text-xs font-semibold text-slate-500 uppercase mb-1">Unit Ownership</p>
+                                <p className="text-sm">{machine.ownershipType === 'ars_rental' ? 'ARS Rental Unit' : "Customer's Own Machine"}</p>
                               </div>
                               <div>
-                                <label className="block text-xs font-semibold text-slate-500 uppercase mb-1">Linked Customer</label>
-                                <select
-                                  value={(editForm as any).customerId || ''}
-                                  onChange={(e) => setEditForm({ ...editForm, customerId: e.target.value, cashCustomer: '' } as any)}
-                                  className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm focus:ring-2 focus:ring-blue-500 focus:border-transparent bg-white"
-                                >
-                                  <option value="">— No linked customer —</option>
-                                  {(() => {
-                                    const linked = editingMachine?.customer && typeof editingMachine.customer === 'object'
-                                      ? editingMachine.customer
-                                      : null;
-                                    const linkedId = linked?._id || (typeof editingMachine?.customer === 'string' ? editingMachine.customer : '');
-                                    if (!linkedId || customers.some((customer) => customer._id === linkedId)) return null;
-                                    const linkedName = linked?.name || 'Current customer';
-                                    return (
-                                      <option value={linkedId}>
-                                        {linkedName}{customers.length > 0 ? ' (Archived)' : ''}
-                                      </option>
-                                    );
-                                  })()}
-                                  {customers.map(c => (
-                                    <option key={c._id} value={c._id}>{c.name}</option>
-                                  ))}
-                                </select>
-                                <p className="text-xs text-slate-400 mt-0.5">Selecting a customer clears the Cash Customer field</p>
-                              </div>
-                              <div>
-                                <label className="block text-xs font-semibold text-slate-500 uppercase mb-1">Cash Customer</label>
-                                <input
-                                  type="text"
-                                  value={editForm.cashCustomer || ''}
-                                  onChange={(e) => setEditForm({ ...editForm, cashCustomer: e.target.value, customerId: '' } as any)}
-                                  placeholder="Only if not a linked customer"
-                                  className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm focus:ring-2 focus:ring-blue-500 focus:border-transparent"
-                                />
+                                <p className="text-xs font-semibold text-slate-500 uppercase mb-1">Customer (read only)</p>
+                                <p className="text-sm">{getCustomerName(machine)}</p>
                               </div>
                               <div>
                                 <label className="block text-xs font-semibold text-slate-500 uppercase mb-1">Service Type</label>
@@ -2669,7 +2647,7 @@ export function Machines() {
       {/* Delete Machine modal removed — machine deletion disabled to prevent orphaned records */}
 
       {/* Re-Link Machine Modal */}
-      {relinkMachine && (
+      {relinkMachine && canRelinkCash(relinkMachine) && (
         <div
           className="fixed inset-0 bg-black/60 backdrop-blur-sm flex items-center justify-center z-[60] p-4"
           onClick={() => !relinkSaving && setRelinkMachine(null)}
@@ -2748,7 +2726,7 @@ export function Machines() {
       )}
 
       {/* Create Machine Modal */}
-      {showCreateModal && (
+      {showCreateModal && canWriteMachine && (
         <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50 p-4">
           <div className="bg-white rounded-2xl shadow-2xl w-full max-w-2xl max-h-[90vh] flex flex-col">
             <div className="flex items-center justify-between px-6 py-4 border-b border-slate-200">

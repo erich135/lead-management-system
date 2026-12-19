@@ -37,25 +37,54 @@ export function JobCardSubmissions() {
     workEvents?: JobCardWorkEvent[];
   } | null>(null);
 
-  const load = async () => {
+  const [pages, setPages] = useState(1);
+  const [reload, setReload] = useState(0);
+  const load = () => setReload(previous => previous + 1);
+  const showJobCards = view === 'jobcards' ||
+    (view === 'archived' && (archiveType === 'all' || archiveType === 'jobcard'));
+
+  useEffect(() => {
+    if (!showJobCards) return;
+    let current = true;
     setLoading(true);
     setError(null);
-    try {
-      const res = await getJobCardSubmissions({
-        search: search.trim(),
-        page,
-        officeArchived: view === 'archived' ? 'only' : 'exclude',
-      });
+    setSubmissions([]);
+    setTotal(0);
+    setPages(1);
+
+    void getJobCardSubmissions({
+      search: search.trim(),
+      page,
+      officeArchived: view === 'archived' ? 'only' : 'exclude',
+    }).then(res => {
+      if (!current) return;
+      const lastPage = Math.max(1, res.pagination?.pages ?? 1);
+      // Archiving or restoring the last row can remove a whole page.
+      if (page > lastPage) {
+        setPage(lastPage);
+        return;
+      }
       setSubmissions(res.submissions || []);
       setTotal(res.pagination?.total || 0);
-    } catch (err: unknown) {
-      setError(err instanceof Error ? err.message : 'Failed to load submissions');
-    } finally {
+      setPages(lastPage);
       setLoading(false);
-    }
-  };
+    }).catch((err: unknown) => {
+      if (!current) return;
+      setError(err instanceof Error ? err.message : 'Failed to load submissions');
+      setLoading(false);
+    });
+    return () => { current = false; };
+  }, [showJobCards, view, search, page, reload]);
 
-  useEffect(() => { void load(); }, [view, search, page]);
+  const pager = !loading && pages > 1 ? (
+    <nav aria-label="Job card pages" className="flex flex-wrap items-center justify-center gap-3 text-sm">
+      <button type="button" className="rounded-lg border bg-white px-3 py-2 font-semibold text-[#0969a9] disabled:opacity-50"
+        disabled={page <= 1} onClick={() => setPage(page - 1)}>Previous</button>
+      <span aria-live="polite">Page {page} of {pages}</span>
+      <button type="button" className="rounded-lg border bg-white px-3 py-2 font-semibold text-[#0969a9] disabled:opacity-50"
+        disabled={page >= pages} onClick={() => setPage(page + 1)}>Next</button>
+    </nav>
+  ) : null;
 
   useEffect(() => {
     const submissionId = searchParams.get('submission');
@@ -97,7 +126,7 @@ export function JobCardSubmissions() {
         </div>
         {view === 'archived' ? (
           <div className="mb-4">
-            <select value={archiveType} onChange={(event) => setArchiveType(event.target.value as 'all' | 'inspection' | 'delivery' | 'jobcard')} className="rounded-lg border bg-white px-3 py-2 text-sm">
+            <select value={archiveType} onChange={(event) => { setPage(1); setArchiveType(event.target.value as typeof archiveType); }} className="rounded-lg border bg-white px-3 py-2 text-sm">
               <option value="all">All reports</option>
               <option value="inspection">Inspections</option>
               <option value="delivery">Delivery notes</option>
@@ -109,10 +138,10 @@ export function JobCardSubmissions() {
         {view === 'archived' && (archiveType === 'all' || archiveType === 'inspection') ? <InspectionReports archived /> : null}
         {view === 'delivery' ? <DeliveryNotes /> : null}
         {view === 'archived' && (archiveType === 'all' || archiveType === 'delivery') ? <DeliveryNotes archived /> : null}
-        {view === 'jobcards' || (view === 'archived' && (archiveType === 'all' || archiveType === 'jobcard')) ? (
+        {showJobCards ? (
         <>
         <div className="bg-white rounded-[8px] shadow-lg p-6 mb-6">
-          <div className="flex items-center justify-between">
+          <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
               <h1 className="text-2xl font-bold text-[#383838] mb-2 flex items-center gap-3">
                 <FileText className="w-7 h-7 text-[#0969a9]" />
@@ -124,7 +153,7 @@ export function JobCardSubmissions() {
             </div>
             <div className="flex flex-wrap items-center gap-2">
               <input value={search} onChange={(event) => { setPage(1); setSearch(event.target.value); }} placeholder="Search report, job, customer or serial" className="rounded-lg border px-3 py-2 text-sm" />
-              <span className="text-sm text-slate-500">{total} matching</span>
+              {!loading && !error && <span className="text-sm text-slate-500">{total} matching</span>}
             <button type="button" onClick={load} className="inline-flex items-center gap-2 px-4 py-2 rounded-lg border border-gray-300 text-sm hover:bg-gray-50">
               <RefreshCw className="w-4 h-4" /> Refresh
             </button>
@@ -132,6 +161,7 @@ export function JobCardSubmissions() {
           </div>
         </div>
 
+        {pager && <div className="mb-4">{pager}</div>}
         {error && (
           <div className="mb-4 p-4 rounded-lg bg-red-50 border border-red-200 text-red-800 text-sm">{error}</div>
         )}
@@ -142,7 +172,7 @@ export function JobCardSubmissions() {
               <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-[#0969a9] mx-auto mb-4" />
               <p className="text-gray-600">Loading submissions...</p>
             </div>
-          ) : submissions.length === 0 ? (
+          ) : error && submissions.length === 0 ? null : submissions.length === 0 ? (
             <div className="text-center py-12">
               <FileText className="w-16 h-16 text-gray-300 mx-auto mb-4" />
               <h3 className="text-lg font-semibold text-gray-700 mb-2">No submissions yet</h3>
@@ -240,6 +270,7 @@ export function JobCardSubmissions() {
               ))}
             </div>
           )}
+          {pager && <div className="mt-5">{pager}</div>}
         </div>
         </>
         ) : null}
@@ -282,7 +313,7 @@ export function JobCardSubmissions() {
           onClose={closePreview}
         />
       )}
-      {detailsTarget && <EditReportDetails kind="job-card" id={detailsTarget} onClose={() => setDetailsTarget(null)} onSaved={async () => { await load(); if (previewData?.submission._id === detailsTarget) await openPreview(detailsTarget); }} />}
+      {detailsTarget && <EditReportDetails kind="job-card" id={detailsTarget} onClose={() => setDetailsTarget(null)} onSaved={async () => { load(); if (previewData?.submission._id === detailsTarget) await openPreview(detailsTarget); }} />}
       {linkMachine && previewData && <JobCardMachineLink submissionId={previewData.submission._id} onClose={() => setLinkMachine(false)} onSaved={() => openPreview(previewData.submission._id)} />}
     </div>
   );

@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { DeliveryAmendmentDialog } from './DeliveryAmendmentDialog';
 import { X } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
 import { archiveDeliveryNote, restoreDeliveryNote, listDeliveryNotes, openDeliveryNotePrint, getDeliveryNote, saveDeliveryDraft, assignDeliveryNote, correctAssignedDelivery, getCustomers, getCustomerSelectionStatus, searchDeliveryCustomerJobs, getTechnicians, getBranches, type DeliveryNoteListItem } from '../lib/api';
@@ -46,13 +47,14 @@ function InstructionDialog({ note, onClose }: { note: DeliveryNoteListItem; onCl
 }
 const part = (): Part => ({ itemId: crypto.randomUUID(), description: '', partNumber: '', expectedQuantity: '', unit: '' });
 const blank = (): Draft => ({ revision: 0, clientDraftId: crypto.randomUUID(), customerId: '', customerName: '', jobId: '', branchId: '', technicianId: '', instructions: '', items: [part()] });
-const date = (s?: string) => s ? new Date(s).toLocaleString('en-ZA', { timeZone: 'Africa/Johannesburg' }) : '';
+const date = (s?: string) => s && Number.isFinite(Date.parse(s)) ? new Date(s).toLocaleString('en-ZA', { timeZone: 'Africa/Johannesburg' }) : '';
 const input = 'border border-slate-300 rounded-lg p-2 text-sm w-full';
 export function DeliveryNotes({ archived = false, management = false }: {
     archived?: boolean;
     management?: boolean;
 }) {
-    const { hasPermission, isSuperAdmin } = useAuth();
+    const { hasPermission, isSuperAdmin, isAdmin } = useAuth();
+    const [amendId, setAmendId] = useState('');
     const canPrepare = isSuperAdmin || (hasPermission('jobs.create') && hasPermission('job_card_submissions.read'));
     const [tab, setTab] = useState(archived ? 'archived' : management ? 'outstanding' : 'completed');
     const [notes, setNotes] = useState<DeliveryNoteListItem[]>([]), [page, setPage] = useState(1), [total, setTotal] = useState(0), [search, setSearch] = useState(''), [outcome, setOutcome] = useState('');
@@ -70,21 +72,29 @@ export function DeliveryNotes({ archived = false, management = false }: {
     const [from, setFrom] = useState(''), [to, setTo] = useState(''), [technicianFilter, setTechnicianFilter] = useState('');
     const [viewed, setViewed] = useState<DeliveryNoteListItem | null>(null);
     const [archiveTarget, setArchiveTarget] = useState<DeliveryNoteListItem | null>(null);
+    const latestLoad = useRef(0);
     async function load() {
+        const request = ++latestLoad.current;
         try {
             const r = await listDeliveryNotes({ page, search, status: tab === 'outstanding' ? 'outstanding' : tab === 'archived' ? 'any' : 'completed', officeArchived: tab === 'archived' ? 'only' : 'exclude', outcome, from: from ? new Date(from + 'T00:00:00+02:00').toISOString() : '', to: to ? new Date(to + 'T23:59:59.999+02:00').toISOString() : '', technician: technicianFilter });
+            if (request !== latestLoad.current) return;
             setNotes(r.deliveryNotes);
             setTotal(r.pagination?.total || 0);
         }
         catch (e) {
+            if (request !== latestLoad.current) return;
+            setNotes([]);
+            setTotal(0);
             setMessage(String((e as Error).message));
         }
     }
     useEffect(() => { setTab(archived ? 'archived' : management ? 'outstanding' : 'completed'); setPage(1); }, [archived, management]);
     useEffect(() => { void load(); }, [page, search, tab, outcome, from, to, technicianFilter]);
     useEffect(() => {
-        if (management && canPrepare) {
+        if (canPrepare || hasPermission('job_card_submissions.read')) {
             void getTechnicians().then(r => setTechs(r.technicians.filter(t => t.isActive !== false))).catch(e => setMessage(e.message));
+        }
+        if (management && canPrepare) {
             void getBranches().then(r => setBranches(r.branches)).catch(e => setMessage(e.message));
         }
     }, [management, canPrepare]);
@@ -168,10 +178,20 @@ export function DeliveryNotes({ archived = false, management = false }: {
  <label className="block">Technician<select aria-label="Technician" className={input} value={draft.technicianId} disabled={draft.status === 'assigned'} onChange={e => patch({ technicianId: e.target.value })}><option value="">Choose technician before assignment</option>{techs.map(t => <option key={t._id} value={t._id}>{t.name}</option>)}</select></label>
  <label className="block">Delivery instructions<textarea aria-label="Delivery instructions" className={input} value={draft.instructions} onChange={e => patch({ instructions: e.target.value })}/></label>
  <div className="flex gap-4">{draft.status === 'assigned' ? <button disabled={busy} className="bg-[#0969a9] text-white rounded-lg px-4 py-2" onClick={() => void save(false)}>Save correction</button> : <><button disabled={busy} onClick={() => void save(false)}>Save Draft</button><button disabled={busy} className="bg-[#0969a9] text-white rounded-lg px-4 py-2" onClick={() => void save(true)}>Assign to Technician</button></>}<button disabled={busy} onClick={() => setDraft(null)}>Close editor</button></div></fieldset></div>}
- <div className="flex gap-3 my-4"><input className={input} aria-label="Search deliveries" placeholder="Search note, customer or reference" value={search} onChange={e => { setSearch(e.target.value); setPage(1); }}/><select aria-label="Delivery outcome" value={outcome} onChange={e => { setOutcome(e.target.value); setPage(1); }}><option value="">All outcomes</option><option value="full">Full</option><option value="partial">Partial</option></select><input aria-label="Delivered from" type="date" value={from} onChange={e => { setFrom(e.target.value); setPage(1); }}/><input aria-label="Delivered to" type="date" value={to} onChange={e => { setTo(e.target.value); setPage(1); }}/><select aria-label="Filter technician" value={technicianFilter} onChange={e => { setTechnicianFilter(e.target.value); setPage(1); }}><option value="">All technicians</option>{techs.map(t => <option key={t._id} value={t._id}>{t.name}</option>)}</select><span>{total} matching</span></div>
- <div className="overflow-x-auto"><table className="w-full text-sm"><thead><tr><th>Note</th><th>Customer / job</th><th>Technician</th><th>Assigned</th><th>Completed</th><th>Status</th><th>Actions</th></tr></thead><tbody>{notes.map(n => { const actions = deliveryNoteActions(n, tab); return <tr key={n._id} className="border-t"><td className="p-3 font-bold">{n.referenceNumber}</td><td>{n.customerName || 'Draft customer'}<br />{n.jobNumber || 'No linked job'}</td><td>{typeof n.assignedTechnician === 'object' ? n.assignedTechnician.name : `${n.reporter?.firstName || ''} ${n.reporter?.lastName || ''}`}</td><td>{date(n.assignedAt)}</td><td>{date(n.deliveredAt)}</td><td>{n.status === 'draft' ? 'Draft' : n.status === 'assigned' ? 'Assigned' : n.workflow !== 'office' ? 'Submitted (legacy)' : n.deliveryOutcome === 'partial' ? 'Partial' : 'Full'}</td><td className="space-x-3">{actions.edit && canPrepare ? <button onClick={() => void edit(n._id)}>Edit</button> : null}{actions.view ? <button onClick={() => void run(async () => setViewed((await getDeliveryNote(n._id)).deliveryNote))}>View instruction</button> : null}{actions.print ? <button onClick={() => void run(() => openDeliveryNotePrint(n._id))}>View & Print</button> : null}{actions.restore ? <button onClick={() => void run(async () => { await restoreDeliveryNote(n._id); await load(); })}>Restore</button> : null}{actions.archive ? <button onClick={() => setArchiveTarget(n)}>Archive</button> : null}</td></tr>; })}</tbody></table></div>
- {tab === 'outstanding' && <p className="text-sm text-slate-600 my-3">Drafts and assigned notes can be corrected until they are signed. A completed note is read-only. The technician receives a corrected instruction the next time the phone refreshes online. A draft already on the phone keeps entered quantities for the same parts, and a signed or queued submission is not replaced. Archive removes a note from this list without deleting it.</p>}
+ <div className="flex gap-3 my-4"><input className={input} aria-label="Search deliveries" placeholder="Search note, customer or reference" value={search} onChange={e => { setSearch(e.target.value); setPage(1); }}/><select aria-label="Delivery outcome" value={outcome} onChange={e => { setOutcome(e.target.value); setPage(1); }}><option value="">All outcomes</option><option value="full">Full</option><option value="partial">Partial</option></select><input aria-label="Delivered from" type="date" value={from} onChange={e => { setFrom(e.target.value); setPage(1); }}/><input aria-label="Delivered to" type="date" value={to} onChange={e => { setTo(e.target.value); setPage(1); }}/><select aria-label="Filter technician" title="Assigned technician or, for unassigned notes, the linked submitting user" value={technicianFilter} onChange={e => { setTechnicianFilter(e.target.value); setPage(1); }}><option value="">All technicians</option>{techs.map(t => <option key={t._id} value={t._id}>{t.name}</option>)}</select><span>{total} matching</span></div>
+ <div className="overflow-x-auto"><table className="w-full text-sm"><thead><tr><th>Note</th><th>Customer / job</th><th>Technician / reporter</th><th>Assigned</th><th>Completed</th><th>Status</th><th>Actions</th></tr></thead><tbody>{notes.map(n => { const actions = deliveryNoteActions(n, tab); return <tr key={n._id} className="border-t"><td className="p-3 font-bold">{n.referenceNumber}</td><td>{n.customerName || 'Draft customer'}<br />{n.jobNumber || 'No linked job'}</td><td>
+  {n.assignedTechnician && typeof n.assignedTechnician === 'object'
+    ? <>{n.status === 'draft' ? 'Selected' : 'Assigned to'} · {n.assignedTechnician.name}</>
+    : n.reporter ? <>Submitted by · {[n.reporter.firstName, n.reporter.lastName].filter(Boolean).join(' ')}</> : '—'}
+ </td><td>{n.workflow !== 'office' ? 'Not assigned' : n.status === 'draft' ? 'Pending' : date(n.assignedAt) || 'Not recorded'}</td><td>{date(n.deliveredAt) || (n.status === 'draft' || n.status === 'assigned' ? 'Pending' : 'Not recorded')}</td><td>{n.status === 'draft' ? 'Draft' : n.status === 'assigned' ? 'Assigned' : n.workflow !== 'office' ? 'Submitted (legacy)' : n.deliveryOutcome === 'partial' ? 'Partial' : 'Full'}</td><td className="space-x-3">{actions.edit && canPrepare ? <button onClick={() => void edit(n._id)}>Edit</button> : null}{actions.print && tab === 'completed' && isAdmin && canPrepare && !n.officeArchivedAt && n.referenceNumber &&
+   (n.status === 'completed' || (!n.workflow && n.status === undefined)) &&
+   <button className="text-[#0969a9] font-semibold" onClick={() => setAmendId(n._id)}>Edit</button>}
+ {actions.view ? <button onClick={() => void run(async () => setViewed((await getDeliveryNote(n._id)).deliveryNote))}>View instruction</button> : null}{actions.print ? <button onClick={() => void run(() => openDeliveryNotePrint(n._id))}>View & Print</button> : null}{actions.restore ? <button onClick={() => void run(async () => { await restoreDeliveryNote(n._id); await load(); })}>Restore</button> : null}{actions.archive ? <button onClick={() => setArchiveTarget(n)}>Archive</button> : null}</td></tr>; })}</tbody></table></div>
+ {tab === 'outstanding' && <p className="text-sm text-slate-600 my-3">Drafts and assigned notes can be corrected until they are signed. Completed notes retain the signed original. Authorised administrators can add a separate office correction. The technician receives a corrected instruction the next time the phone refreshes online. A draft already on the phone keeps entered quantities for the same parts, and a signed or queued submission is not replaced. Archive removes a note from this list without deleting it.</p>}
  <div className="flex gap-4 mt-4"><button disabled={page === 1} onClick={() => setPage(page - 1)}>Previous</button><span>Page {page}</span><button disabled={page * 25 >= total} onClick={() => setPage(page + 1)}>Next</button></div>
+ {amendId && <DeliveryAmendmentDialog key={amendId} id={amendId} onClose={() => setAmendId('')} onSaved={(reference, revision) => {
+   setAmendId(''); setMessage('Correction saved for ' + reference + ' · Revision ' + revision + '. See View & Print.');
+ }}/>}
  {viewed && <InstructionDialog note={viewed} onClose={() => setViewed(null)} />}
         {archiveTarget && <div role="dialog" className="fixed inset-0 bg-black/50 z-50 flex items-center justify-center"><div className="bg-white p-6 rounded-xl max-w-md"><h2>Archive {archiveTarget.referenceNumber}?</h2><p className="my-3 text-sm">{archiveTarget.status === 'assigned' ? 'The note leaves Active / outstanding. The technician will no longer be offered it. A copy already on their phone is not deleted, and a later submission will not change this note.' : archiveTarget.status === 'draft' ? 'The draft leaves Active / outstanding and remains under Archived. Nothing is deleted.' : 'Its signed contents remain available and printable under Archived. Nothing is deleted.'}</p><button disabled={busy} onClick={() => void run(async () => { await archiveDeliveryNote(archiveTarget._id); setArchiveTarget(null); await load(); })}>Confirm Archive</button><button onClick={() => setArchiveTarget(null)}>Cancel</button></div></div>}
  </section>;

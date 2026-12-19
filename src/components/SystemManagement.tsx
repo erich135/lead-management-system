@@ -98,6 +98,7 @@ import {
 import { customerMatchesAliasSearch, matchingTradingName, normalizeCustomerAlias } from '../lib/customerAlias';
 import { useAuth } from '../contexts/AuthContext';
 import { USERS } from '../constants/permissions';
+import { hasGrant, editableDirectPermission, updateDirectGrants, mergeGrantFields, changedProfileFields } from '../lib/permissionGrantEditor';
 import { 
   Users, 
   Search, 
@@ -147,6 +148,7 @@ export function SystemManagement() {
   const [error, setError] = useState<string | null>(null);
   const [searchTerm, setSearchTerm] = useState('');
   const [selectedUser, setSelectedUser] = useState<User | null>(null);
+  const profileBeforeEdit = useRef<User | null>(null);
   const [isEditingUser, setIsEditingUser] = useState(false);
   const [activeTab, setActiveTab] = useState<'users' | 'imports' | 'reference' | 'changelog' | 'group-permissions' | 'scheduled-reports' | 'notifications'>('users');
   const [currentPage, setCurrentPage] = useState(1);
@@ -511,21 +513,14 @@ export function SystemManagement() {
 
     try {
       setLoading(true);
-      const response = await updateUser(selectedUser._id, {
-        firstName: selectedUser.firstName,
-        lastName: selectedUser.lastName,
-        email: selectedUser.email,
-        role: selectedUser.role._id as any,
-        isActive: selectedUser.isActive,
-        adminCodeId: selectedUser.adminCode && typeof selectedUser.adminCode === 'object' ? selectedUser.adminCode._id : (selectedUser.adminCode || null),
-        locationTrackingEnabled: !!selectedUser.locationTrackingEnabled,
-        cellPhone: selectedUser.cellPhone || '',
-      } as any);
+      if (!profileBeforeEdit.current) throw new Error('Reopen this user before saving.');
+      const changes = changedProfileFields(profileBeforeEdit.current, selectedUser);
+      const response = await updateUser(selectedUser._id, changes);
       
       // Reload users and keep the detail panel on the saved user (with resolved mobile).
       await loadData();
       if (response?.user) {
-        setSelectedUser(response.user);
+        setSelectedUser(current => current?._id === response.user._id ? response.user : current);
       }
       setIsEditingUser(false);
       alert('User updated successfully');
@@ -541,22 +536,23 @@ export function SystemManagement() {
    * Handles updating user permissions.
    */
   async function handleUpdatePermissions(userId: string, newPermissions: string[]) {
+    if (grantEditingDisabled || selectedUser?._id !== userId || !selectedUser.grantRevision) return;
     try {
       setUpdatingPermissions(true);
-      await updateUserPermissions(userId, newPermissions);
-      // Update selected user's permissions immediately for responsive UI
-      if (selectedUser?._id === userId) {
-        setSelectedUser({ ...selectedUser, permissions: newPermissions });
-      }
+      const response = await updateUserPermissions(userId, newPermissions, selectedUser.grantRevision);
+      // Keep effective access and grant sources from the authoritative response.
+      setSelectedUser(current => mergeGrantFields(current, response.user));
       // Reload full data in background
       await loadData();
     } catch (err: any) {
       console.error('Error updating permissions:', err);
       alert('Failed to update permissions: ' + (err.message || 'Unknown error'));
-      // Reload to revert UI changes on error
-      if (selectedUser?._id === userId) {
+      // Re-read the authoritative state after a stale save or a lost response.
+      try {
         const response = await getUser(userId);
-        setSelectedUser(response.user);
+        setSelectedUser(current => current?._id === userId ? response.user : current);
+      } catch {
+        setSelectedUser(current => current?._id === userId ? null : current);
       }
     } finally {
       setUpdatingPermissions(false);
@@ -703,17 +699,22 @@ export function SystemManagement() {
       .map((perm) => perm.name);
   }, [groupedPermissions]);
 
+  const editableNames = useMemo(() => allPermissionNames.filter(editableDirectPermission), [allPermissionNames]);
+  const directPermissions = selectedUser?.directPermissions;
+  const grantSourcesKnown = Array.isArray(directPermissions)
+    && Array.isArray(selectedUser?.rolePermissions)
+    && Boolean(selectedUser?.grantRevision);
+  const grantEditingDisabled = updatingPermissions || isEditingUser || !grantSourcesKnown || (!isSuperAdmin && !hasPermission('users.manage_permissions'));
+
   const hasAllPermissionsSelected = useMemo(() => {
-    if (!selectedUser || allPermissionNames.length === 0) return false;
-    return allPermissionNames.every((permName) => selectedUser.permissions.includes(permName));
-  }, [allPermissionNames, selectedUser]);
+    if (!selectedUser || editableNames.length === 0) return false;
+    return editableNames.every((permName) => hasGrant(selectedUser.directPermissions, permName));
+  }, [editableNames, selectedUser]);
 
   function handleToggleAllPermissions() {
-    if (!selectedUser || allPermissionNames.length === 0) return;
+    if (!selectedUser || grantEditingDisabled || !directPermissions || editableNames.length === 0) return;
 
-    const newPerms = hasAllPermissionsSelected
-      ? selectedUser.permissions.filter((perm) => !allPermissionNames.includes(perm))
-      : Array.from(new Set([...selectedUser.permissions, ...allPermissionNames]));
+    const newPerms = updateDirectGrants(directPermissions, editableNames, !hasAllPermissionsSelected);
 
     handleUpdatePermissions(selectedUser._id, newPerms);
   }
@@ -1942,7 +1943,11 @@ alert((response as any).message || 'User invited successfully');
                         SAVE
                       </button>
                       <button
-                        onClick={() => setIsEditingUser(false)}
+                        onClick={() => {
+                          const original = profileBeforeEdit.current;
+                          if (original?._id === selectedUser._id) setSelectedUser(original);
+                          setIsEditingUser(false);
+                        }}
                         className="px-4 py-2.5 border border-gray-300 rounded-[8px] font-bold text-[14px] hover:bg-gray-50 transition-colors"
                       >
                         CANCEL
@@ -2089,20 +2094,22 @@ alert((response as any).message || 'User invited successfully');
                       </div>
                     )}
                     <div>
-                      <label className="block text-sm font-semibold text-ars-body mb-2">Permissions</label>
+                      <label className="block text-sm font-semibold text-ars-body mb-2">Direct permissions</label>
+                      <p className="mb-3 text-xs text-ars-body">Checkboxes change individual access. Removing a direct grant leaves inherited access in place. Imports and ownership corrections are managed separately.</p>
+                      {!grantSourcesKnown && <p role="alert" className="mb-3 text-sm text-amber-800">Direct grants are unavailable. Reopen the user after checking the role and API version.</p>}
                       <div className="flex items-center justify-between mb-3">
                         <button
                           type="button"
                           onClick={handleToggleAllPermissions}
-                          disabled={updatingPermissions || allPermissionNames.length === 0}
+                          disabled={grantEditingDisabled || editableNames.length === 0}
                           className="text-xs text-ars-primary hover:text-ars-primary/80 underline disabled:opacity-50"
                         >
                           {hasAllPermissionsSelected ? 'Clear All' : 'Select All'}
                         </button>
                         <span className="text-xs text-ars-body">
-                          {allPermissionNames.length === 0
+                          {editableNames.length === 0
                             ? 'No permissions available'
-                            : `${selectedUser?.permissions?.filter((perm) => allPermissionNames.includes(perm)).length || 0} selected`}
+                            : `${editableNames.filter(perm => hasGrant(directPermissions, perm)).length} selected`}
                         </span>
                       </div>
                       <div className="max-h-[32rem] overflow-y-auto space-y-2">
@@ -2117,20 +2124,17 @@ alert((response as any).message || 'User invited successfully');
                               <button
                                 type="button"
                                 onClick={() => {
-                                  if (!selectedUser) return;
-                                  const groupPermissionNames = perms.map((perm) => perm.name);
-                                  const groupAllSelected = groupPermissionNames.every((permName) =>
-                                    selectedUser.permissions.includes(permName),
-                                  );
-                                  const newPerms = groupAllSelected
-                                    ? selectedUser.permissions.filter((perm) => !groupPermissionNames.includes(perm))
-                                    : Array.from(new Set([...selectedUser.permissions, ...groupPermissionNames]));
+                                  if (!selectedUser || grantEditingDisabled || !directPermissions) return;
+                                  const groupPermissionNames = perms.map((perm) => perm.name).filter(editableDirectPermission);
+                                  if (!groupPermissionNames.length) return;
+                                  const groupAllSelected = groupPermissionNames.every((permName) => hasGrant(directPermissions, permName));
+                                  const newPerms = updateDirectGrants(directPermissions, groupPermissionNames, !groupAllSelected);
                                   handleUpdatePermissions(selectedUser._id, newPerms);
                                 }}
-                                disabled={updatingPermissions}
+                                disabled={grantEditingDisabled || !perms.some(perm => editableDirectPermission(perm.name))}
                                 className="text-[11px] text-ars-primary hover:text-ars-primary/80 underline disabled:opacity-50"
                               >
-                                {selectedUser && perms.every((perm) => selectedUser.permissions.includes(perm.name))
+                                {perms.filter(perm => editableDirectPermission(perm.name)).length > 0 && perms.filter(perm => editableDirectPermission(perm.name)).every(perm => hasGrant(directPermissions, perm.name))
                                   ? 'Clear All' : 'Select All'}
                               </button>
                             </div>
@@ -2139,18 +2143,23 @@ alert((response as any).message || 'User invited successfully');
                                 <label key={perm._id} className="flex items-center gap-2 cursor-pointer group">
                                   <input
                                     type="checkbox"
-                                    checked={selectedUser.permissions.includes(perm.name)}
-                                    disabled={updatingPermissions}
+                                    checked={hasGrant(directPermissions, perm.name)}
+                                    disabled={grantEditingDisabled || !editableDirectPermission(perm.name)}
                                     onChange={(e) => {
-                                      const newPerms = e.target.checked
-                                        ? [...selectedUser.permissions, perm.name]
-                                        : selectedUser.permissions.filter(p => p !== perm.name);
+                                      if (grantEditingDisabled || !directPermissions || !editableDirectPermission(perm.name)) return;
+                                      const newPerms = updateDirectGrants(directPermissions, [perm.name], e.target.checked);
                                       handleUpdatePermissions(selectedUser._id, newPerms);
                                     }}
                                     className="w-4 h-4 rounded border-gray-300 text-ars-primary focus:ring-ars-primary cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
                                   />
                                   <span className="text-sm text-ars-body group-hover:text-ars-heading">
                                     {perm.description || perm.name}
+                                    <span className="block text-xs text-slate-600">
+                                      {hasGrant(directPermissions, perm.name) ? 'Direct · ' : ''}
+                                      {hasGrant(selectedUser.rolePermissions, perm.name) ? 'Role · ' : ''}
+                                      {!selectedUser.isActive ? 'Inactive account' : selectedUser.isSuperAdmin ? 'Effective: yes (Super Admin)' : hasGrant(selectedUser.permissions, perm.name) ? 'Effective: yes' : 'Effective: no'}
+                                      {!editableDirectPermission(perm.name) ? ' — Reserved / deferred' : ''}
+                                    </span>
                                   </span>
                                 </label>
                               ))}
@@ -2249,7 +2258,11 @@ alert((response as any).message || 'User invited successfully');
                     </div>
                     
                     <button
-                      onClick={() => setIsEditingUser(true)}
+                      disabled={updatingPermissions}
+                      onClick={() => {
+                        profileBeforeEdit.current = selectedUser;
+                        setIsEditingUser(true);
+                      }}
                       className="w-full px-4 py-2.5 bg-gradient-to-r from-[#f7c12b] to-[#f9d04a] text-[#383838] rounded-[8px] font-bold text-[14px] shadow-lg hover:shadow-xl transition-all duration-300 hover:scale-105 flex items-center justify-center gap-2"
                     >
                       <Edit2 className="w-4 h-4" />

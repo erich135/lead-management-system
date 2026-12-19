@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../contexts/AuthContext';
+import { InspectionReview } from './InspectionReview';
 import { EditReportDetails } from './EditReportDetails';
 import { InspectionAssociationCorrection } from './InspectionAssociationCorrection';
 import {
@@ -63,7 +64,9 @@ function formatOfficeDate(value?: string): string {
 }
 
 export function InspectionReports({ archived = false }: { archived?: boolean }) {
-  const { isAdmin } = useAuth();
+  const { isAdmin, hasPermission, user } = useAuth();
+  const canReview = !archived && isAdmin && user?.role?.isActive !== false && hasPermission('job_card_submissions.read');
+  const [reviewTarget, setReviewTarget] = useState<InspectionListItem | null>(null);
   const [detailsTarget, setDetailsTarget] = useState<string | null>(null);
   const [associationTarget, setAssociationTarget] = useState<InspectionListItem | null>(null);
   const navigate = useNavigate();
@@ -217,7 +220,7 @@ export function InspectionReports({ archived = false }: { archived?: boolean }) 
         </label>
         <label className="flex items-center gap-2"><input type="checkbox" checked={reviewRequired} onChange={event=>{setReviewRequired(event.target.checked);setPage(1);}}/> Office review required</label>
       </div>
-      {message ? <p className="text-sm mb-3 text-[#075a8f]">{message}</p> : null}
+      {message ? <p role="status" className="text-sm mb-3 text-[#075a8f]">{message}</p> : null}
       <div className="overflow-x-auto rounded-lg border border-slate-200">
         <table className="w-full text-left text-sm max-lg:block">
           <thead className="bg-slate-100 text-slate-600 max-lg:sr-only">
@@ -235,10 +238,13 @@ export function InspectionReports({ archived = false }: { archived?: boolean }) 
                 key={inspection._id}
                 className="border-t border-slate-300 odd:bg-white even:bg-[#f3f8fd] hover:!bg-[#e4f2fd] focus-within:!bg-[#e4f2fd] max-lg:grid max-lg:grid-cols-2 max-lg:gap-y-1 max-lg:p-3 lg:[&>td]:px-3 lg:[&>td]:py-2"
               >
-                <th scope="row" className="whitespace-nowrap font-semibold text-slate-900 lg:px-3 lg:py-2">{inspection.referenceNumber || 'Inspection'}{inspection.reviewState==='required'?<div role="status" className="text-amber-800 text-xs whitespace-normal">Office review required: {inspection.templateEvidence?.reason || 'Original evidence retained'}</div>:inspection.templateEvidence?.superseded?<div className="text-xs">Earlier approved template version</div>:null}</th>
+                <th scope="row" className="whitespace-nowrap font-semibold text-slate-900 lg:px-3 lg:py-2">{inspection.referenceNumber || 'Inspection'}{inspection.reviewState==='required'?<span role="status" className="mt-1 block w-fit rounded bg-amber-100 px-2 py-1 text-xs text-amber-900">Review required</span>:inspection.templateEvidence?.superseded?<div className="text-xs">Earlier approved template version</div>:null}</th>
                 <td className="space-y-0.5 [overflow-wrap:anywhere] max-lg:col-span-2">
                   <div className="font-medium">{inspection.siteLabel || 'Not captured'}</div>
                   <InspectionLinkStatus item={inspection} />
+                  {inspection.reviewState === 'required' && (
+                    <p className="text-xs leading-5 text-amber-900">{inspection.templateEvidence?.reason || 'Office review required before release.'}</p>
+                  )}
                   {inspection.technicianProposal && <details><summary>Original technician proposal</summary><div>{String(inspection.technicianProposal.siteLabel || 'Site not captured')}</div>{Object.entries((inspection.technicianProposal.reportInformation || {}) as Record<string,unknown>).filter(([,value])=>['string','number','boolean'].includes(typeof value)).map(([label,value])=><div key={label}>{label}: {String(value)}</div>)}</details>}
                   {inspection.associationCorrection ? (
                     <>
@@ -263,6 +269,13 @@ export function InspectionReports({ archived = false }: { archived?: boolean }) 
                     <button type="button" className="text-[#0969a9] font-semibold" onClick={() => void openInspectionPrint(inspection._id).catch((error) => setMessage(error instanceof Error ? error.message : 'The inspection could not be opened'))}>
                       View & Print
                     </button>
+                    {canReview && inspection.reviewState === 'required' && !inspection.officeArchivedAt && (
+                      <button type="button" aria-haspopup="dialog" disabled={photoBusy === inspection._id}
+                        className="rounded bg-[#0969a9] px-3 py-1 font-semibold text-white disabled:opacity-50"
+                        onClick={() => { setMessage(''); setReviewTarget(inspection); }}>
+                        Review &amp; Release
+                      </button>
+                    )}
                     {isAdmin && <button type="button" className="text-[#0969a9] font-semibold" onClick={() => setDetailsTarget(inspection._id)}>Edit Report Details</button>}
                     {isAdmin && <button type="button" className="text-[#0969a9] font-semibold" onClick={() => setAssociationTarget(inspection)}>Correct Customer / Machine</button>}
                   </div>
@@ -326,6 +339,15 @@ export function InspectionReports({ archived = false }: { archived?: boolean }) 
         <span>Page {page}</span>
         <button type="button" disabled={page * 25 >= total} className="font-semibold disabled:opacity-40" onClick={() => setPage((current) => current + 1)}>Next</button>
       </div>
+      {canReview && reviewTarget && (
+        <InspectionReview key={reviewTarget._id} inspection={reviewTarget}
+          onClose={() => { setReviewTarget(null); void load(); }}
+          onReleased={(reference) => {
+            setReviewTarget(null);
+            setMessage(`${reference} released. Open View & Print again for the current report. No email was sent.`);
+            void load();
+          }} />
+      )}
       {detailsTarget && <EditReportDetails kind="inspection" id={detailsTarget} onClose={() => setDetailsTarget(null)} onSaved={load} />}
       {associationTarget && <InspectionAssociationCorrection inspection={associationTarget} onClose={() => setAssociationTarget(null)} onSaved={load} />}
       {archiveTarget ? (

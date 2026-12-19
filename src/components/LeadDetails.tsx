@@ -82,6 +82,10 @@ export function LeadDetails({ lead: initialLead, statuses, branches, adminCodes 
   const [showNewMachineForm, setShowNewMachineForm] = useState(false);
   const [editingMachine, setEditingMachine] = useState<Machine | null>(null);
   const showInlineMachineCreate = false;
+  const mayEditMachine = (m: Machine) => (isSuperAdmin ||
+    (hasPermission('machines.manage') && user?.role?.name?.trim().toLowerCase() !== 'technician'))
+    && m.dbStatus === 'active' && m.isActive !== false && !m.officeArchivedAt && !m.isReadOnly
+    && m.mergeStatus !== 'merged' && m.redirectStatus !== 'redirected' && !m.canonicalMachineId;
   const [newMachine, setNewMachine] = useState({
     machineType: '',
     make: '',
@@ -670,6 +674,7 @@ export function LeadDetails({ lead: initialLead, statuses, branches, adminCodes 
    * Handles creating a new machine for either a regular customer or cash customer.
    */
   async function handleCreateMachine() {
+    if (editingMachine ? !mayEditMachine(editingMachine) : !showInlineMachineCreate) return;
     const hasCustomer = job.customer && typeof job.customer === 'object' && job.customer._id;
     const hasCashCustomer = job.cashCustomer && job.cashCustomer.trim();
 
@@ -692,6 +697,8 @@ export function LeadDetails({ lead: initialLead, statuses, branches, adminCodes 
       if (editingMachine) {
         // Update existing machine
         const updatedData: any = {
+          expectedMachineVersion: (editingMachine as Machine & { __v?: number }).__v ?? 0,
+          expectedUpdatedAt: editingMachine.updatedAt ?? null,
           make: newMachine.make.trim(),
           model: newMachine.model.trim(),
           serialNumber: newMachine.serialNumber.trim(),
@@ -2148,7 +2155,7 @@ export function LeadDetails({ lead: initialLead, statuses, branches, adminCodes 
                               </div>
                             </div>
                             <div className="flex items-center gap-2 flex-shrink-0">
-                              <button
+                              {mayEditMachine(machine) && <button
                                 type="button"
                                 onClick={() => {
                                   // Auto-detect machine type from Make field
@@ -2181,7 +2188,7 @@ export function LeadDetails({ lead: initialLead, statuses, branches, adminCodes 
                                 className="px-2 py-1 text-ars-primary hover:bg-blue-50 rounded transition-colors font-bold text-[14px] uppercase"
                               >
                                 EDIT
-                              </button>
+                              </button>}
                               <button
                                 type="button"
                                 onClick={() => {
@@ -2263,7 +2270,7 @@ export function LeadDetails({ lead: initialLead, statuses, branches, adminCodes 
                   </div>
                   
                   {/* New Machine Form */}
-                  {showNewMachineForm && (showInlineMachineCreate || editingMachine) && (
+                  {showNewMachineForm && (showInlineMachineCreate || (editingMachine && mayEditMachine(editingMachine))) && (
                     <div className="p-4 bg-gray-50 rounded-[8px] border border-gray-200 space-y-3">
                       <h4 className="font-semibold text-ars-heading">{editingMachine ? 'Edit Machine' : 'Add New Machine'}</h4>
                       <div className="grid grid-cols-2 gap-3">

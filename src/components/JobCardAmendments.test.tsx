@@ -86,6 +86,6 @@ describe('Stage 4 accountable Office correction interface (checkpoints C/D)', ()
   it('uses effective headers without mutating originals and blocks pending-photo exports', () => {
     const original = [{ fieldId: 'hours', type: 'number', value: '1411' }];
     const html = renderToStaticMarkup(<FixedJobCardPrintView submissionId="synthetic-report" completionState="pending_photos" template={{ name: 'Report', sections: [{ id: 'header', title: 'Header', type: 'header', fields: [{ id: 'hours', label: 'Hours', type: 'machineField', machineFieldKey: 'machineHours' }] }] }} fieldValues={original} machine={{ machineHours: 1411 }} officeDetails={{ revision: 1, overrides: {}, fieldOverrides: {}, answerOverrides: { hours: '1141' } }} onClose={() => undefined} />);
-    expect(html).toContain('1141'); expect(html).toContain('not the original issued'); expect(html).toContain('Export unavailable'); expect(original[0].value).toBe('1411');
+    expect(html).toContain('1141'); expect(html).toContain('Signatures apply to the original submission only.'); expect(html).not.toContain('1141 †'); expect(html).toContain('Export unavailable'); expect(original[0].value).toBe('1411');
   });
 });

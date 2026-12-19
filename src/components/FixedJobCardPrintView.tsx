@@ -13,10 +13,9 @@ import { MechanicalChecklistReportDocument } from './fixedJobCardReports/Mechani
 import { RepairStatusReportDocument } from './fixedJobCardReports/RepairStatusReportDocument';
 import { GenericSectionReportDocument } from './fixedJobCardReports/GenericSectionReportDocument';
 import { JobCardWorkEvents } from './fixedJobCardReports/JobCardWorkEvents';
-import { OfficeReportDetailsSummary } from './EditReportDetails';
 import type { OfficeReportPresentation } from '../lib/api';
 import { projectAmendmentAnswers, amendmentPresentationAtRevision } from '../utils/jobCardAmendments';
-import { JobCardAmendmentSummary } from './fixedJobCardReports/JobCardAmendmentSummary';
+import { JobCardAmendmentSummary, JobCardCorrectionHistoryView } from './fixedJobCardReports/JobCardAmendmentSummary';
 
 interface FixedJobCardPrintViewProps {
   officeDetails?: OfficeReportPresentation;
@@ -104,9 +103,16 @@ export function FixedJobCardPrintView({
   }
   const resolver = createFixedJobCardFieldResolver(projectAmendmentAnswers(fieldValues, presentation), displayJob, displayMachine, reportNumber, fieldOverrides, presentation?.answerOverrides);
   const header = getJobCardReportHeader();
+  const reportNotes = originalView ? notes : presentation?.notesOverride ?? notes;
   const reportFooter = submissionId && !isPreviewSample ? <>
-    {officeDetails && <section className="jcr-block"><p>{originalView ? 'New rendering of retained original submission evidence.' : `Current report rendering${presentation?.revision ? ` — amendment revision ${presentation.revision}` : ''}.`} This is not the original issued or signed PDF.</p>{!originalReportInformation && <p>Captured machine snapshot unavailable. Live linked details are not verified historical originals.</p>}{(originalView ? notes : presentation?.notesOverride ?? notes) && <p>Report notes: {originalView ? notes : presentation?.notesOverride ?? notes}</p>}</section>}
-    <JobCardAmendmentSummary details={presentation} originalView={originalView} /><JobCardWorkEvents events={workEvents} /></> : undefined;
+    {reportNotes && <section className="jcr-block"><p className="whitespace-pre-wrap">Report notes: {reportNotes}</p></section>}
+    {selectedRevision !== null && <p className="jcr-note">
+      {originalView ? 'Office copy of the retained submission. This is not the original issued PDF.' : 'Office copy of a selected revision.'}
+    </p>}
+    {officeDetails && !originalReportInformation && <p className="jcr-note">Captured machine snapshot unavailable. Linked details may reflect current records.</p>}
+    <JobCardAmendmentSummary details={presentation} originalView={originalView} />
+    <JobCardWorkEvents events={workEvents} />
+  </> : undefined;
   const layoutKey = template.layoutKey || (template.templateKey === 'mechanical_checklist' || template.templateKey === 'repair_status_report' || template.templateKey === 'generator_b_service' || template.templateKey === 'dryer_sla' ? template.templateKey : 'generic');
 
   /**
@@ -115,8 +121,8 @@ export function FixedJobCardPrintView({
   const handleDownloadPdf = async () => {
     if (exportBlocked) return;
     const reportEl = printRef.current?.querySelector('.job-card-report') as HTMLElement | null;
-    const target = reportEl || printRef.current;
-    if (!target) return;
+    const target = reportEl;
+    if (!target) { alert('Report unavailable. Reopen the report before exporting.'); return; }
 
     scrollContainerRef.current?.scrollTo({ top: 0, left: 0 });
     await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
@@ -126,7 +132,7 @@ export function FixedJobCardPrintView({
       const safeName = template.name.replace(/\s+/g, '_');
       await downloadOptimizedOfficePdf(
         target,
-        `${safeName}_${reportNumber || 'filled'}_${submissionId || 'sample'}_${originalView ? 'Retained_Original_Rendering' : presentation?.revision ? `Amended_Revision_${presentation.revision}` : 'Current_Rendering'}.pdf`
+        `${safeName}_${reportNumber || 'filled'}_${submissionId || 'sample'}_${selectedRevision !== null ? (originalView ? 'Office_Original' : `Office_Revision_${selectedRevision}`) : 'Customer_Copy'}.pdf`
       );
     } catch (err) {
       console.error('PDF export failed:', err);
@@ -148,7 +154,13 @@ export function FixedJobCardPrintView({
 
   return (
     <div className="fixed inset-0 z-50 bg-black/60 flex flex-col job-card-print-root">
-      <div className="bg-white border-b px-4 py-3 flex items-center justify-between print:hidden">
+      <div data-office-only="" className="bg-white border-b px-4 py-3 flex items-center justify-between print:hidden">
+        <style>{`@media print {
+          body:has(.job-card-print-root) *:not(:has(.job-card-print-root)):not(.job-card-print-root, .job-card-print-root *),
+          .job-card-print-root [data-office-only] { display: none !important; }
+          body:has(.job-card-print-root) .job-card-print-root .job-card-report,
+          body:has(.job-card-print-root) .job-card-print-root .job-card-report * { visibility: visible; }
+        }`}</style>
         <div>
           <h2 className="font-semibold text-gray-900">{template.name} — Filled Report</h2>
           {isPreviewSample && (
@@ -173,7 +185,7 @@ export function FixedJobCardPrintView({
           )}
         </div>
         <div className="flex items-center gap-2">
-          {submissionId && officeDetails && <label>Report view<select aria-label="Report view" value={selectedRevision === null ? 'current' : String(selectedRevision)} onChange={e => setSelectedRevision(e.target.value === 'current' ? null : Number(e.target.value))}><option value="current">Current effective report{officeDetails.revision ? ` — revision ${officeDetails.revision}` : ''}</option><option value="0">Original submitted evidence (new rendering)</option>{officeDetails.history?.map(entry => <option key={entry.revision} value={entry.revision}>Amendment revision {entry.revision}</option>)}</select></label>}
+          {submissionId && officeDetails && <label>Report view<select disabled={exporting} aria-label="Report view" value={selectedRevision === null ? 'current' : String(selectedRevision)} onChange={e => setSelectedRevision(e.target.value === 'current' ? null : Number(e.target.value))}><option value="current">Customer copy{officeDetails.revision ? ` — revision ${officeDetails.revision}` : ''}</option><option value="0">Original submitted evidence (new rendering)</option>{officeDetails.history?.map(entry => <option key={entry.revision} value={entry.revision}>Amendment revision {entry.revision}</option>)}</select></label>}
           {exportBlocked && <p role="status">Export unavailable: required photographs are pending, loading or could not be loaded.</p>}
           {onEditReportDetails && <button type="button" onClick={onEditReportDetails} className="border rounded px-3 py-1.5 text-sm">Edit Report Details</button>}
           {onLinkMachine && <button type="button" onClick={onLinkMachine} className="border rounded px-3 py-1.5 text-sm">Link to Machine</button>}
@@ -208,7 +220,13 @@ export function FixedJobCardPrintView({
         ref={scrollContainerRef}
         className="flex-1 overflow-auto p-4 print:p-0 print:overflow-visible bg-gray-200 print:bg-white"
       >
-        <div ref={printRef} className="mx-auto print:mx-0">
+        <div data-office-only="">
+          {officeDetails?.history?.length ? (
+            <details className="mb-4 rounded-lg border border-slate-300 bg-white p-4 text-sm">
+              <summary className="cursor-pointer font-semibold">Office correction history (excluded from print and PDF)</summary>
+              <JobCardCorrectionHistoryView history={officeDetails.history} />
+            </details>
+          ) : null}
           {machineAssociation && (
             <section className="mb-4 rounded-lg border border-slate-300 bg-white p-4 text-sm">
               <h3 className="font-semibold">Office machine association</h3>
@@ -224,6 +242,8 @@ export function FixedJobCardPrintView({
               <p className="text-xs text-slate-600">Original submission: {[originalReportInformation?.make, originalReportInformation?.model, originalReportInformation?.serialNumber].filter(Boolean).join(" ") || "Not captured"}{originalReportInformation?.machineHours === 0 ? " · 0 hours" : typeof originalReportInformation?.machineHours === "number" ? ` · ${originalReportInformation.machineHours} hours` : ""}.</p>
             </section>
           )}
+        </div>
+        <div ref={printRef} className="mx-auto print:mx-0">
           {layoutKey === 'mechanical_checklist' ? (
             <MechanicalChecklistReportDocument
               reportFooter={reportFooter}

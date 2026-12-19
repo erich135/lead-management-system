@@ -205,7 +205,7 @@ describe('Parts Used in the existing Office report layouts', () => {
         const sourceImages = await page.$$eval('img', images => images.map(img => img.src));
         const exportHtml = await page.evaluate(() => (window as any).PREPARE(document.querySelector('.job-card-report')));
         expect(await page.$$eval('img', images => images.map(img => img.src))).toEqual(sourceImages);
-        expect(exportHtml).toContain('Amended Job Card'); expect(exportHtml).toContain('not the original issued PDF'); expect(exportHtml).not.toContain('[object Object]');
+        expect(exportHtml).toContain('Signatures apply to the original submission only.'); expect(exportHtml).not.toContain('Synthetic Administrator'); expect(exportHtml).not.toContain('Correct quantity on this report only'); expect(exportHtml).not.toContain('[object Object]');
         const filename = `${i + 1}-Amended-Revision-1.pdf`;
         const input = module.exports.officePdfInput({ html: exportHtml, filename });
         const bytes = await module.exports.renderOfficeReportPdf(input.html);

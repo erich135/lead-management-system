@@ -1,7 +1,6 @@
 import { LayoutDashboard, FileText, BarChart3, Calendar, Users, Menu, X, Bell, LogOut, Clock, Cog, Briefcase, Smartphone, ScanLine, ClipboardList, Gauge, Truck } from 'lucide-react';
 import { useState } from 'react';
 import { Link, useLocation } from 'react-router-dom';
-import { canOpenAccess, salesReadDenied, listAllowed } from '../lib/userAccess';
 import { useAuth } from '../contexts/AuthContext';
 import { ARS_APP_BUILD } from '../pwa/appBuild';
 import PwaInstallButton from './PwaInstallButton';
@@ -72,14 +71,12 @@ export function MobileNavigation({
     hasPermission('machines.verifyReadings');
   const canReviewSalesRequests =
     user?.isSuperAdmin ||
-    (!salesReadDenied(user) && (hasPermission('sales_requests.review') ||
-      hasPermission('sales_requests.view_all')));
+    hasPermission('sales_requests.review') ||
+    hasPermission('sales_requests.view_all');
 
-  const jobsVisible = listAllowed(user,'jobs.read');
-  const machinesVisible = listAllowed(user,'machines.read');
   const navItems = [
     { id: 'dashboard' as View, label: 'Dashboard', icon: LayoutDashboard, path: '/dashboard' },
-    ...(jobsVisible ? [{ id: 'leads' as View, label: 'Jobs', icon: FileText, path: '/jobs' }] : []),
+    { id: 'leads' as View, label: 'Jobs', icon: FileText, path: '/jobs' },
     ...(canViewSalesLeads ? [{ id: 'salesLeads' as View, label: 'Leads', icon: Briefcase, path: '/sales-leads' }] : []),
     ...(canViewReports ? [{ id: 'reports' as View, label: 'Reports', icon: BarChart3, path: '/reports' }] : []),
     { id: 'diary' as View, label: 'Diary', icon: Calendar, path: '/diary' },
@@ -184,8 +181,8 @@ export function MobileNavigation({
                   <span className="font-medium">Activities</span>
                 </Link>
 
-                {/* Machines */}
-                {machinesVisible && <Link
+                {/* Machines - visible to all users */}
+                <Link
                   to="/machines"
                   onClick={() => setShowMenu(false)}
                   className={`w-full flex items-center gap-4 p-4 rounded-[8px] transition-all ${
@@ -196,7 +193,7 @@ export function MobileNavigation({
                 >
                   <Cog className="w-5 h-5" />
                   <span className="font-medium">Machines</span>
-                </Link>}
+                </Link>
 
                 {canViewTechApp && (
                   <Link
@@ -279,7 +276,8 @@ export function MobileNavigation({
                   </Link>
                 )}
 
-                {canOpenAccess(user) ? (
+                {/* System Admin (if super admin) */}
+                {user?.isSuperAdmin ? (
                   <Link
                     to="/admin"
                     onClick={() => setShowMenu(false)}
@@ -290,7 +288,7 @@ export function MobileNavigation({
                     }`}
                   >
                     <Users className="w-5 h-5" />
-                    <span className="font-medium">{user?.isSuperAdmin ? 'System Admin' : 'User access'}</span>
+                    <span className="font-medium">System Admin</span>
                   </Link>
                 ) : null}
 

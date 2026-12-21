@@ -131,7 +131,6 @@ export interface LoginResponse {
  * Backend user structure matching the API response.
  */
 export interface BackendUser {
-  deniedPermissions?: string[];
   _id: string;
   email: string;
   firstName: string;
@@ -301,10 +300,6 @@ async function apiRequest<T>(
   }
 
   // Check if request was successful
-  if (response.status === 403 && endpoint !== '/api/auth/me' && typeof window !== 'undefined'
-      && token && token === getAuthToken()) {
-    window.dispatchEvent(new Event('ars:access-refresh'));
-  }
   if (!response.ok || !data.success) {
     const errorMessage = data.error?.message || data.message || 'An error occurred';
     throw new ApiRequestError(errorMessage, {
@@ -372,7 +367,7 @@ export async function logout(): Promise<void> {
  * @throws {Error} If the request fails or user is not authenticated
  */
 export async function getCurrentUser(): Promise<BackendUser> {
-  return apiRequest<{ user: BackendUser }>('/api/auth/me', { cache: 'no-store' }).then((data) => data.user);
+  return apiRequest<{ user: BackendUser }>('/api/auth/me').then((data) => data.user);
 }
 
 /**
@@ -509,8 +504,6 @@ export interface Job {
     name: string;
   };
   bookings?: Array<{
-    bookingId?: string;
-    bookingRevision?: string;
     technicianId: string;
     technicianName?: string;
     startDate: string;
@@ -751,6 +744,15 @@ export async function updateJob(id: string, jobData: Partial<Job>): Promise<{ jo
   return apiRequest(`/api/jobs/${id}`, {
     method: 'PUT',
     body: JSON.stringify(canonicalJobData),
+  });
+}
+
+/**
+ * Deletes a job (soft delete).
+ */
+export async function deleteJob(id: string): Promise<void> {
+  await apiRequest(`/api/jobs/${id}`, {
+    method: 'DELETE',
   });
 }
 
@@ -2450,8 +2452,6 @@ export interface User {
   permissions: string[];
   /** Stored direct grants; absent on an older API. Never infer from effective permissions. */
   directPermissions?: string[];
-  deniedPermissions?: string[];
-  scopeMissing?: boolean;
   rolePermissions?: string[];
   grantRevision?: string;
   branches?: {
@@ -2535,7 +2535,6 @@ export interface Permission {
  * Gets all users with pagination and search.
  */
 export async function getUsers(params?: {
-  accessEditor?: boolean;
   page?: number;
   limit?: number;
   search?: string;
@@ -2545,7 +2544,6 @@ export async function getUsers(params?: {
   if (params?.limit) queryParams.append('limit', params.limit.toString());
   if (params?.search) queryParams.append('search', params.search);
   
-  if (params?.accessEditor) queryParams.set('accessEditor', '1');
   const query = queryParams.toString();
   return apiRequest(`/api/users${query ? `?${query}` : ''}`);
 }
@@ -2553,8 +2551,8 @@ export async function getUsers(params?: {
 /**
  * Gets a single user by ID.
  */
-export async function getUser(id: string, accessEditor = false): Promise<{ user: User }> {
-  return apiRequest(`/api/users/${id}${accessEditor ? '?accessEditor=1' : ''}`, { cache: 'no-store' });
+export async function getUser(id: string): Promise<{ user: User }> {
+  return apiRequest(`/api/users/${id}`);
 }
 
 /**
@@ -2625,17 +2623,10 @@ export async function deleteUser(id: string): Promise<void> {
 /**
  * Updates user permissions.
  */
-export async function updateUserPermissions(id: string, changes: {
-  permissions: string[];
-  deniedPermissions: string[];
-  grantRevision: string;
-  reason: string;
-  role?: string;
-  branches?: string[];
-}): Promise<{ user: User }> {
+export async function updateUserPermissions(id: string, permissions: string[], grantRevision: string): Promise<{ user: User }> {
   return apiRequest(`/api/users/${id}/permissions`, {
     method: 'PUT',
-    body: JSON.stringify(changes),
+    body: JSON.stringify({ permissions, grantRevision }),
   });
 }
 
@@ -6600,6 +6591,7 @@ export default {
   getJob,
   createJob,
   updateJob,
+  deleteJob,
   getStatuses,
   createStatus,
   updateStatus,
@@ -7371,9 +7363,4 @@ export function saveNotificationRecipient(body: {
     method: id ? 'PUT' : 'POST',
     body: JSON.stringify(body),
   });
-}
-
-export function permissionWorkbook(body: {mode:'export'|'preview'|'apply';rows?:unknown[];reason?:string;confirmation?:unknown}) {
-  return apiRequest<{file:string;roles:number;affected:number;applied:boolean;preview:Array<{id:string;role:string;key:string;label:string;from:string;to:string;before:string;after:string;changed:number;members:number;exceptions:number;note:string}>}>(
-    '/api/users/access/role-workbook',{method:'POST',body:JSON.stringify(body),cache:'no-store'});
 }

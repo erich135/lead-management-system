@@ -4,6 +4,7 @@ import {
   ClipboardList,
   Bell,
   Eye,
+  Trash2,
   Plus,
   X,
   RefreshCw,
@@ -17,6 +18,7 @@ import {
   ApiRequestError,
   createJobCardAssignment,
   updateJobCardAssignment,
+  deleteJobCardAssignment,
   type PartsReadyItem,
   type JobCardTemplate,
   type Technician,
@@ -68,6 +70,7 @@ export function PartsReadyJobCards() {
   const [selectedTemplateId, setSelectedTemplateId] = useState<string>('');
   const [selectedTechnicianId, setSelectedTechnicianId] = useState<string>('');
   const [notifyingId, setNotifyingId] = useState<string | null>(null);
+  const [removingId, setRemovingId] = useState<string | null>(null);
   const [branches, setBranches] = useState<Branch[]>([]);
   const [filters, setFilters] = useState<PartsReadyFilters>(EMPTY_PARTS_READY_FILTERS);
   const [queueTab, setQueueTab] = useState<PartsReadyQueueTab>(DEFAULT_PARTS_READY_TAB);
@@ -165,6 +168,21 @@ export function PartsReadyJobCards() {
     }
   };
 
+  /**
+   * Removes an assignment (soft delete).
+   */
+  const handleRemoveAssignment = async (assignmentId: string) => {
+    if (!window.confirm('Remove this job card assignment? The technician will no longer see it as assigned.')) return;
+    setRemovingId(assignmentId);
+    try {
+      await deleteJobCardAssignment(assignmentId);
+      await load();
+    } catch (err: any) {
+      setError(err.message || 'Failed to remove assignment');
+    } finally {
+      setRemovingId(null);
+    }
+  };
 
   const customerName = (job: PartsReadyItem['job']) => {
     const c = job.customer as any;
@@ -494,6 +512,18 @@ export function PartsReadyJobCards() {
                               >
                                 <Eye className="w-3 h-3" />
                                 View
+                              </button>
+                            )}
+                            {assignment && assignment.status !== 'submitted' && !submission && (
+                              <button
+                                type="button"
+                                onClick={() => handleRemoveAssignment(assignment._id)}
+                                disabled={removingId === assignment._id}
+                                className="inline-flex items-center gap-1 px-2 py-1 rounded border border-red-200 text-red-700 hover:bg-red-50 text-xs font-medium disabled:opacity-50"
+                                title="Remove assignment"
+                              >
+                                <Trash2 className="w-3 h-3" />
+                                Remove
                               </button>
                             )}
                           </div>

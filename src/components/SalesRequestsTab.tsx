@@ -1,4 +1,3 @@
-import { salesReadDenied } from '../lib/userAccess';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
@@ -93,11 +92,11 @@ const SalesRequestsTab: React.FC<SalesRequestsTabProps> = ({
   refreshKey = 0,
   openRequestId,
 }) => {
-  const { user, hasPermission, isSuperAdmin } = useAuth();
+  const { hasPermission, isSuperAdmin } = useAuth();
   const canCreate = hasPermission(SALES_REQUEST_PERMISSIONS.CREATE);
-  const canRead = !salesReadDenied(user) && (
+  const canRead =
     hasPermission(SALES_REQUEST_PERMISSIONS.READ) ||
-    hasPermission(SALES_REQUEST_PERMISSIONS.VIEW_ALL));
+    hasPermission(SALES_REQUEST_PERMISSIONS.VIEW_ALL);
   const canReviewPending =
     isSuperAdmin || hasPermission(SALES_REQUEST_PERMISSIONS.REVIEW);
   const canViewAll = hasPermission(SALES_REQUEST_PERMISSIONS.VIEW_ALL);

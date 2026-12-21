@@ -1,5 +1,4 @@
 import { useEffect, useRef, useState } from 'react';
-import { fitInspectionPhoto } from '../lib/fitInspectionPhoto';
 import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../contexts/AuthContext';
 import { InspectionReview } from './InspectionReview';
@@ -82,7 +81,7 @@ export function InspectionReports({ archived = false }: { archived?: boolean }) 
   const [from, setFrom] = useState('');
   const [to, setTo] = useState('');
   const [message, setMessage] = useState('');
-  const [photoBusy, setPhotoBusy] = useState<{ id: string; stage: 'Preparing' | 'Uploading' } | null>(null);
+  const [photoBusy, setPhotoBusy] = useState<string | null>(null);
   const [archiveTarget, setArchiveTarget] = useState<InspectionListItem | null>(null);
   const [linkTarget, setLinkTarget] = useState<InspectionListItem | null>(null);
   const [jobSearch, setJobSearch] = useState('');
@@ -118,26 +117,6 @@ export function InspectionReports({ archived = false }: { archived?: boolean }) 
       setInspections([]);
       setTotal(0);
       setMessage(error instanceof Error ? error.message : 'Inspections could not be loaded');
-    }
-  };
-
-  const attachPhoto = async (inspection: InspectionListItem, file: File) => {
-    if (photoBusy) return;
-    const id = inspection._id;
-    const listRequest = requestId.current;
-    setMessage('');
-    setPhotoBusy({ id, stage: 'Preparing' });
-    try {
-      const jpeg = await fitInspectionPhoto(file);
-      setPhotoBusy({ id, stage: 'Uploading' });
-      await uploadOfficeInspectionPhoto(id, jpeg);
-      setMessage(`Photo attached to ${inspection.referenceNumber || 'the inspection'}.`);
-      // Do not replace a new search or page with the list from before the upload.
-      if (listRequest === requestId.current) await load();
-    } catch (error) {
-      setMessage(error instanceof Error ? error.message : 'The photo could not be attached.');
-    } finally {
-      setPhotoBusy(null);
     }
   };
 
@@ -291,7 +270,7 @@ export function InspectionReports({ archived = false }: { archived?: boolean }) 
                       View & Print
                     </button>
                     {canReview && inspection.reviewState === 'required' && !inspection.officeArchivedAt && (
-                      <button type="button" aria-haspopup="dialog" disabled={photoBusy?.id === inspection._id}
+                      <button type="button" aria-haspopup="dialog" disabled={photoBusy === inspection._id}
                         className="rounded bg-[#0969a9] px-3 py-1 font-semibold text-white disabled:opacity-50"
                         onClick={() => { setMessage(''); setReviewTarget(inspection); }}>
                         Review &amp; Release
@@ -317,9 +296,7 @@ export function InspectionReports({ archived = false }: { archived?: boolean }) 
                           Archive
                         </button>
                         <label className="flex min-h-7 items-center text-[#0969a9] font-semibold cursor-pointer hover:underline focus-within:underline focus-within:outline">
-                          <span aria-live="polite">
-                            {photoBusy?.id === inspection._id ? `${photoBusy.stage} photo…` : 'Add photos'}
-                          </span>
+                          {photoBusy === inspection._id ? "Preparing and uploading…" : "Add photos"}
                           <input
                             disabled={photoBusy !== null}
                             type="file"
@@ -328,7 +305,15 @@ export function InspectionReports({ archived = false }: { archived?: boolean }) 
                             onChange={(event) => {
                               const file = event.target.files?.[0];
                               event.target.value = '';
-                              if (file) void attachPhoto(inspection, file);
+                              if (!file) return;
+                              setPhotoBusy(inspection._id);
+                              void uploadOfficeInspectionPhoto(inspection._id, file)
+                                .then(() => {
+                                  setMessage(`Photo attached to ${inspection.referenceNumber || 'the inspection'}.`);
+                                  return load();
+                                })
+                                .catch((error) => setMessage(error instanceof Error ? error.message : 'The photo could not be attached'))
+                                .finally(() => setPhotoBusy(null));
                             }}
                           />
                         </label>

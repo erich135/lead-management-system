@@ -8,6 +8,7 @@ import {
   Loader2,
   Save,
   Send,
+  Trash2,
 } from 'lucide-react';
 import DiaryRfcForm from './diary/DiaryRfcForm';
 import DiaryLoanRentalForm from './diary/DiaryLoanRentalForm';
@@ -15,6 +16,7 @@ import DiaryNewServiceLevelForm from './diary/DiaryNewServiceLevelForm';
 import { FormWizardProgress, type FormWizardStep } from './ui';
 import {
   createSalesRequest,
+  deleteSalesRequest,
   getSalesRequest,
   submitSalesRequest,
   updateSalesRequest,
@@ -389,6 +391,29 @@ const SalesRequestWorkspace: React.FC<SalesRequestWorkspaceProps> = ({
     }
   }
 
+  /**
+   * Deletes a draft request and closes the workspace.
+   */
+  async function handleDeleteDraft(): Promise<void> {
+    if (!request?._id) {
+      onClose();
+      return;
+    }
+
+    if (!window.confirm('Delete this draft request?')) return;
+
+    setSaving(true);
+    setError(null);
+    try {
+      await deleteSalesRequest(request._id);
+      onClose();
+    } catch (deleteError: unknown) {
+      console.error('Delete draft failed:', deleteError);
+      setError(getErrorMessage(deleteError, 'Failed to delete draft'));
+    } finally {
+      setSaving(false);
+    }
+  }
 
   if (loading) {
     return (
@@ -426,6 +451,19 @@ const SalesRequestWorkspace: React.FC<SalesRequestWorkspaceProps> = ({
 
           {!isReadOnly && (
             <div className="hidden shrink-0 items-center gap-2 sm:flex">
+              {request?._id && request.status === 'draft' && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    void handleDeleteDraft();
+                  }}
+                  disabled={saving || submitting}
+                  className="inline-flex items-center gap-1 rounded-crm border border-red-200 px-3 py-2 text-sm font-medium text-red-700 transition hover:bg-red-50 disabled:opacity-50"
+                >
+                  <Trash2 className="h-4 w-4" />
+                  Delete
+                </button>
+              )}
               <button
                 type="button"
                 onClick={() => {

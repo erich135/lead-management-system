@@ -1,4 +1,3 @@
-import { hasGrant } from '../lib/permissionGrantEditor';
 import { createContext, useContext, useEffect, useState, ReactNode } from 'react';
 import { BackendUser, login, logout, getCurrentUser, getAuthToken } from '../lib/api';
 
@@ -18,7 +17,6 @@ export interface FrontendUser {
     isActive: boolean;
   };
   permissions: string[];
-  deniedPermissions?: string[];
   branches?: {
     id: string;
     name: string;
@@ -80,10 +78,6 @@ function transformUser(backendUser: BackendUser): FrontendUser {
     throw new Error('User role is missing from the login response. Contact your administrator.');
   }
 
-  if (backendUser.isActive === false || backendUser.role.isActive === false) {
-    throw new Error('This account or role is inactive.');
-  }
-
   const adminCode = typeof backendUser.adminCode === 'object' && backendUser.adminCode !== null
     ? {
         id: backendUser.adminCode._id,
@@ -127,11 +121,10 @@ function transformUser(backendUser: BackendUser): FrontendUser {
       description: backendUser.role.description,
       isActive: backendUser.role.isActive,
     },
-    permissions: (backendUser.permissions || []).filter(key => !hasGrant(backendUser.deniedPermissions, key)),
-    deniedPermissions: backendUser.deniedPermissions || [],
+    permissions: backendUser.permissions || [],
     branches,
     isActive: backendUser.isActive,
-    isSuperAdmin: backendUser.isSuperAdmin === true && backendUser.isActive === true && backendUser.role.isActive === true,
+    isSuperAdmin: backendUser.isSuperAdmin || backendUser.role.name === 'super_admin',
     createdAt: backendUser.createdAt,
     updatedAt: backendUser.updatedAt,
     lastLogin: backendUser.lastLogin,
@@ -179,39 +172,6 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     loadUser();
   }, []);
-
-  // Never replace a different session or wipe an open form after a failed refresh.
-  useEffect(() => {
-    if (!user?.id) return;
-    let disposed = false;
-    let inFlight = false;
-    async function refresh() {
-      const token = getAuthToken();
-      if (!token || inFlight) return;
-      inFlight = true;
-      try {
-        const latest = await getCurrentUser();
-        if (latest?._id === user.id && (latest.isActive === false || latest.role?.isActive === false)) {
-          if (!disposed && token === getAuthToken()) setUser(current => current?.id === user.id ? null : current);
-          return;
-        }
-        const fresh = transformUser(latest);
-        if (!disposed && token === getAuthToken() && fresh.id === user.id) {
-          setUser(current => current?.id === fresh.id && token === getAuthToken() &&
-            JSON.stringify(current) !== JSON.stringify(fresh) ? fresh : current);
-        }
-      } catch {
-        // The protected request still reports its own failure. Server checks remain authoritative.
-      } finally { inFlight = false; }
-    }
-    window.addEventListener('focus', refresh);
-    window.addEventListener('ars:access-refresh', refresh);
-    return () => {
-      disposed = true;
-      window.removeEventListener('focus', refresh);
-      window.removeEventListener('ars:access-refresh', refresh);
-    };
-  }, [user?.id]);
 
   /**
    * Signs in a user with email and password.
@@ -261,11 +221,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
    */
   function hasPermission(permission: string): boolean {
     if (!user) return false;
-    const name = permission.trim().toLowerCase();
-    if (name.endsWith('.delete')) return false;
     if (user.isSuperAdmin) return true;
-    if (name === 'features.manage' || name === 'features.toggle') return false;
-    return !hasGrant(user.deniedPermissions, permission) && hasGrant(user.permissions, permission);
+    return user.permissions.includes(permission);
   }
 
   const value: AuthContextType = {

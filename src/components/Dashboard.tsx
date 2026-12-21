@@ -56,6 +56,8 @@ import { LeadsList } from './LeadsList';
 import { LeadForm, type InspectionJobPrefill } from './LeadForm';
 import { LeadDetails } from './LeadDetails';
 import SalesLeadsContainer from './SalesLeadsContainer';
+import { DelegatedAccess } from './DelegatedAccess';
+import { canOpenAccess, salesReadDenied, listAllowed } from '../lib/userAccess';
 import { SystemManagement } from './SystemManagement';
 import { Reports } from './Reports';
 import { Diary } from './Diary';
@@ -99,8 +101,10 @@ export function Dashboard({ view: initialView }: DashboardProps = {}) {
   const canViewTechApp = isSuperAdmin || isTechnician;
   const canOpenRepApprovals =
     isSuperAdmin ||
-    hasPermission('sales_requests.review') ||
-    hasPermission('sales_requests.view_all');
+    (!salesReadDenied(user) && (hasPermission('sales_requests.review') ||
+      hasPermission('sales_requests.view_all')));
+  const jobsVisible = listAllowed(user,'jobs.read');
+  const machinesVisible = listAllowed(user,'machines.read');
   const showJobsDropdown =
     isSuperAdmin ||
     hasPermission('job_card_templates.read') ||
@@ -880,14 +884,14 @@ export function Dashboard({ view: initialView }: DashboardProps = {}) {
                   </button>
                   {isJobsMenuExpanded && (
                     <div className="absolute top-full left-0 mt-1.5 bg-white rounded-lg shadow-xl border border-slate-200 py-1.5 min-w-[215px] z-50">
-                      <Link
+                      {jobsVisible && <Link
                         to="/jobs"
                         onClick={() => setIsJobsMenuExpanded(false)}
                         className={dropdownItemClass(view === 'leads')}
                       >
                         <FileText className="w-3.5 h-3.5 shrink-0" />
                         <span>All Jobs</span>
-                      </Link>
+                      </Link>}
                       {(isSuperAdmin || hasPermission('job_card_templates.read')) && (
                         <Link
                           to="/parts-ready"
@@ -952,7 +956,7 @@ export function Dashboard({ view: initialView }: DashboardProps = {}) {
                   )}
                 </div>
               ) : (
-                <Link
+                jobsVisible && <Link
                   to="/jobs"
                   className={`flex ${navItemClass(view === 'leads')}`}
                 >
@@ -983,13 +987,13 @@ export function Dashboard({ view: initialView }: DashboardProps = {}) {
                 <Clock className="w-3.5 h-3.5 shrink-0" />
                 <span>Activities</span>
               </Link>
-              <Link
+              {machinesVisible && <Link
                 to="/machines"
                 className={`hidden lg:flex ${navItemClass(view === 'machines')}`}
               >
                 <Cog className="w-3.5 h-3.5 shrink-0" />
                 <span>Machines</span>
-              </Link>
+              </Link>}
               {canAccessMachineReadingWorkflow(user) && (
                 <Link
                   to="/pending-machine-readings"
@@ -1026,13 +1030,13 @@ export function Dashboard({ view: initialView }: DashboardProps = {}) {
                 <Gauge className="w-3.5 h-3.5 shrink-0" />
                 <span>Sales Proposals</span>
               </Link>
-              {isSuperAdmin && (
+              {canOpenAccess(user) && (
                 <Link
                   to="/admin"
                   className={`hidden xl:flex ${navItemClass(view === 'admin')}`}
                 >
                   <Shield className="w-3.5 h-3.5 shrink-0" />
-                  <span>System Admin</span>
+                  <span>{isSuperAdmin ? 'System Admin' : 'User access'}</span>
                 </Link>
               )}
 
@@ -1069,14 +1073,14 @@ export function Dashboard({ view: initialView }: DashboardProps = {}) {
                 </button>
                 {isMoreMenuExpanded && (
                   <div className="absolute top-full right-0 mt-1.5 bg-white rounded-lg shadow-xl border border-slate-200 py-1.5 min-w-[205px] z-50">
-                    <Link
+                    {machinesVisible && <Link
                       to="/machines"
                       onClick={() => setIsMoreMenuExpanded(false)}
                       className={`lg:hidden ${dropdownItemClass(view === 'machines')}`}
                     >
                       <Cog className="w-3.5 h-3.5 shrink-0" />
                       <span>Machines</span>
-                    </Link>
+                    </Link>}
                     {canAccessMachineReadingWorkflow(user) && (
                       <Link
                         to="/pending-machine-readings"
@@ -1116,14 +1120,14 @@ export function Dashboard({ view: initialView }: DashboardProps = {}) {
                       <Gauge className="w-3.5 h-3.5 shrink-0" />
                       <span>Sales Proposals</span>
                     </Link>
-                    {isSuperAdmin && (
+                    {canOpenAccess(user) && (
                       <Link
                         to="/admin"
                         onClick={() => setIsMoreMenuExpanded(false)}
                         className={dropdownItemClass(view === 'admin')}
                       >
                         <Shield className="w-3.5 h-3.5 shrink-0" />
-                        <span>System Admin</span>
+                        <span>{isSuperAdmin ? 'System Admin' : 'User access'}</span>
                       </Link>
                     )}
                   </div>
@@ -1405,12 +1409,12 @@ export function Dashboard({ view: initialView }: DashboardProps = {}) {
                       {getDateRangeText()}
                     </p>
                   </div>
-                  <button
+                  {hasPermission('jobs.create') && <button
                     onClick={() => setShowLeadForm(true)}
                     className="bg-[#f7c12b] text-[#383838] px-6 py-3 rounded-[8px] font-bold text-[14px] shadow-lg hover:shadow-xl transition-all duration-200 hover:scale-[1.02] flex items-center gap-2 hover:brightness-95"
                   >
                     <span>NEW JOB</span>
-                  </button>
+                  </button>}
                 </div>
 
                 {/* Quick Stats Cards */}
@@ -2191,7 +2195,9 @@ export function Dashboard({ view: initialView }: DashboardProps = {}) {
           </div>
         )}
 
-        {view === 'leads' && (
+        {((view === 'leads' && !jobsVisible) || (view === 'machines' && !machinesVisible)) &&
+          <p role="alert" className="p-6">You do not have access to this list.</p>}
+        {view === 'leads' && jobsVisible && (
           <LeadsList
             onLeadClick={handleLeadClick}
             onCreateNew={() => setShowLeadForm(true)}
@@ -2247,13 +2253,11 @@ export function Dashboard({ view: initialView }: DashboardProps = {}) {
           <Diary />
         )}
 
-        {view === 'machines' && (
+        {view === 'machines' && machinesVisible && (
           <Machines />
         )}
 
-        {view === 'admin' && isSuperAdmin && (
-          <SystemManagement />
-        )}
+        {view === 'admin' && (isSuperAdmin ? <SystemManagement /> : <DelegatedAccess />)}
 
         {view === 'jobCardTemplates' && (isSuperAdmin || hasPermission('job_card_templates.read')) && (
           <JobCardTemplates />
@@ -2331,7 +2335,7 @@ export function Dashboard({ view: initialView }: DashboardProps = {}) {
         {view === 'salesProposalTool' && <SalesProposalToolApp />}
       </main>
 
-      {showLeadForm && (
+      {showLeadForm && hasPermission('jobs.create') && (
         <LeadForm
           statuses={statuses}
           branches={branches}
@@ -2343,7 +2347,7 @@ export function Dashboard({ view: initialView }: DashboardProps = {}) {
         />
       )}
 
-      {selectedLead && (
+      {jobsVisible && selectedLead && (
         <LeadDetails
           lead={selectedLead}
           statuses={statuses}

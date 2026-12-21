@@ -1,22 +1,22 @@
+import { fixedPolicy } from '../lib/permissionGrantEditor';
+import { AccessWorkbook } from './AccessWorkbook';
 /**
  * System Management component for super admin.
  * Provides user management, role/permission assignment, and import functionality.
  */
-import { useState, useEffect, useMemo, useRef } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { ARS_APP_BUILD } from '../pwa/appBuild';
-import { BranchPermissionsSection } from './BranchPermissionsSection';
+import { UserAccessEditor } from './UserAccessEditor';
+import { superRole } from '../lib/userAccess';
 import { 
   getUsers, 
   getUser, 
   inviteUser, 
   updateUser, 
-  updateUserPermissions,
-  updateUserBranches,
   resendInvitation,
   sendPasswordRecovery,
   getRoles,
   getPermissions,
-  applyGroupPermissions,
   getImportHistory,
   importJobs,
   importCustomers,
@@ -32,31 +32,24 @@ import {
   getRepCodes,
   createRepCode,
   updateRepCode,
-  deleteRepCode,
   getAdminCodes,
   createAdminCode,
   updateAdminCode,
-  deleteAdminCode,
   getTechnicians,
   createTechnician,
   updateTechnician,
-  deleteTechnician,
   getServiceDescriptions,
   createServiceDescription,
   updateServiceDescription,
-  deleteServiceDescription,
   getJobSources,
   createJobSource,
   updateJobSource,
-  deleteJobSource,
   getBranches,
   createBranch,
   updateBranch,
-  deleteBranch,
   getStatuses,
   createStatus,
   updateStatus,
-  deleteStatus,
   User,
   Role,
   Permission,
@@ -72,7 +65,6 @@ import {
   getMachineTypes,
   createMachineType,
   updateMachineType,
-  deleteMachineType,
   getCustomers,
   createCustomer,
   updateCustomer,
@@ -98,7 +90,7 @@ import {
 import { customerMatchesAliasSearch, matchingTradingName, normalizeCustomerAlias } from '../lib/customerAlias';
 import { useAuth } from '../contexts/AuthContext';
 import { USERS } from '../constants/permissions';
-import { hasGrant, editableDirectPermission, updateDirectGrants, mergeGrantFields, changedProfileFields } from '../lib/permissionGrantEditor';
+import { changedProfileFields } from '../lib/permissionGrantEditor';
 import { 
   Users, 
   Search, 
@@ -139,7 +131,7 @@ import { ScheduledReports } from './ScheduledReports';
 import { ArchivedCustomerNotificationRecipients, NotificationRecipients } from './NotificationRecipients';
 
 export function SystemManagement() {
-  const { isSuperAdmin, hasPermission } = useAuth();
+  const { isSuperAdmin } = useAuth();
   const [users, setUsers] = useState<User[]>([]);
   const [allUsers, setAllUsers] = useState<User[]>([]); // All users for dropdowns (not paginated)
   const [roles, setRoles] = useState<Role[]>([]);
@@ -156,19 +148,16 @@ export function SystemManagement() {
   const itemsPerPage = 20;
   const [updatingPermissions, setUpdatingPermissions] = useState(false);
   
-  // Group permissions state
   const [selectedGroupRole, setSelectedGroupRole] = useState<Role | null>(null);
-  const [groupPermissions, setGroupPermissions] = useState<string[]>([]);
-  const [includeInactiveUsers, setIncludeInactiveUsers] = useState(false);
-  const [applyingGroupPermissions, setApplyingGroupPermissions] = useState(false);
-  const [groupPermissionsMessage, setGroupPermissionsMessage] = useState<string | null>(null);
+  const [confirmedUser, setConfirmedUser] = useState('');
+  const viewing = useRef(0);
   
   // Import state
   const [importHistory, setImportHistory] = useState<ImportHistory | null>(null);
   const [importing, setImporting] = useState(false);
   const [importType, setImportType] = useState<'jobs' | 'customers' | 'rental-machines' | 'update-jobs' | 'sales-leads' | null>(null);
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
-  const [clearExisting, setClearExisting] = useState(false);
+  const clearExisting = false;
   const [selectedBranch, setSelectedBranch] = useState<string>(''); // Branch ID or code
   const [importResult, setImportResult] = useState<{ imported?: number; updated: number; skipped?: number; errors: string[]; notFound?: number; duplicates?: { row: number; serialNumber: string; make: string; model: string }[] } | null>(null);
 
@@ -452,6 +441,7 @@ export function SystemManagement() {
 
       // Load users with search and pagination
       const usersResponse = await getUsers({
+        accessEditor: true,
         page: currentPage,
         limit: itemsPerPage,
         search: searchTerm || undefined,
@@ -479,6 +469,9 @@ export function SystemManagement() {
    * Handles viewing/editing a user.
    */
   async function handleViewUser(userId: string) {
+    if (updatingPermissions) return;
+    const request = ++viewing.current;
+    setConfirmedUser('');
     try {
       // Ensure admin codes and rep codes are loaded when viewing/editing a user
       if (adminCodes.length === 0) {
@@ -494,13 +487,13 @@ export function SystemManagement() {
         setRepCodes(repCodesResponse.repCodes || []);
       }
       
-      const response = await getUser(userId);
-      console.log('[SystemManagement] User loaded:', response.user);
-      console.log('[SystemManagement] User adminCode:', response.user.adminCode);
+      const response = await getUser(userId, true);
+      if (request !== viewing.current || response.user?._id !== userId) return;
       setSelectedUser(response.user);
+      requestAnimationFrame(() => document.getElementById('user-access-table')?.scrollIntoView({block:'start'}));
       setIsEditingUser(false);
     } catch (err: any) {
-      console.error('Error loading user:', err);
+      if (request !== viewing.current) return;
       alert('Failed to load user details');
     }
   }
@@ -533,63 +526,6 @@ export function SystemManagement() {
   }
 
   /**
-   * Handles updating user permissions.
-   */
-  async function handleUpdatePermissions(userId: string, newPermissions: string[]) {
-    if (grantEditingDisabled || selectedUser?._id !== userId || !selectedUser.grantRevision) return;
-    try {
-      setUpdatingPermissions(true);
-      const response = await updateUserPermissions(userId, newPermissions, selectedUser.grantRevision);
-      // Keep effective access and grant sources from the authoritative response.
-      setSelectedUser(current => mergeGrantFields(current, response.user));
-      // Reload full data in background
-      await loadData();
-    } catch (err: any) {
-      console.error('Error updating permissions:', err);
-      alert('Failed to update permissions: ' + (err.message || 'Unknown error'));
-      // Re-read the authoritative state after a stale save or a lost response.
-      try {
-        const response = await getUser(userId);
-        setSelectedUser(current => current?._id === userId ? response.user : current);
-      } catch {
-        setSelectedUser(current => current?._id === userId ? null : current);
-      }
-    } finally {
-      setUpdatingPermissions(false);
-    }
-  }
-
-  /**
-   * Handles updating user branch access.
-   */
-  async function handleUpdateBranches(userId: string, newBranches: string[]) {
-    try {
-      setUpdatingPermissions(true);
-      await updateUserBranches(userId, newBranches);
-      // Update selected user's branches immediately for responsive UI
-      if (selectedUser?._id === userId) {
-        const updatedBranches = newBranches.map(branchId => {
-          const branch = branches.find(b => b._id === branchId);
-          return branch ? { _id: branch._id, name: branch.name, code: branch.code } : branchId;
-        });
-        setSelectedUser({ ...selectedUser, branches: updatedBranches as any });
-      }
-      // Reload full data in background
-      await loadData();
-    } catch (err: any) {
-      console.error('Error updating branch access:', err);
-      alert('Failed to update branch access: ' + (err.message || 'Unknown error'));
-      // Reload to revert UI changes on error
-      if (selectedUser?._id === userId) {
-        const response = await getUser(userId);
-        setSelectedUser(response.user);
-      }
-    } finally {
-      setUpdatingPermissions(false);
-    }
-  }
-
-  /**
    * Handles toggling user active status.
    */
   async function handleToggleUserStatus(user: User) {
@@ -603,7 +539,7 @@ export function SystemManagement() {
       await updateUser(user._id, { isActive: !user.isActive });
       await loadData();
       if (selectedUser?._id === user._id) {
-        const response = await getUser(user._id);
+        const response = await getUser(user._id, true);
         setSelectedUser(response.user);
       }
       alert(`User ${user.isActive ? 'deactivated' : 'activated'} successfully`);
@@ -625,7 +561,7 @@ export function SystemManagement() {
       await updateUser(user._id, { locationTrackingEnabled: newVal } as any);
       await loadData();
       if (selectedUser?._id === user._id) {
-        const response = await getUser(user._id);
+        const response = await getUser(user._id, true);
         setSelectedUser(response.user);
       }
       alert(`Location tracking ${newVal ? 'enabled' : 'disabled'} for ${user.firstName} ${user.lastName}`);
@@ -667,7 +603,7 @@ export function SystemManagement() {
       
       // Reload user data to get updated passwordSet status
       if (selectedUser?._id === userId) {
-        const userResponse = await getUser(userId);
+        const userResponse = await getUser(userId, true);
         setSelectedUser(userResponse.user);
       }
       await loadData();
@@ -676,130 +612,6 @@ export function SystemManagement() {
       alert('Failed to resend invitation: ' + (err.message || 'Unknown error'));
     } finally {
       setLoading(false);
-    }
-  }
-
-  /**
-   * Groups permissions by category (when present) or resource for better display.
-   * Permissions with the same category (e.g. "Job Cards") appear in one section.
-   */
-  const groupedPermissions = useMemo(() => {
-    if (!permissions || permissions.length === 0) return {} as Record<string, Permission[]>;
-    return permissions.reduce((acc, perm) => {
-      const groupKey = perm.category && perm.category.trim() ? perm.category.trim() : (perm.resource || 'other');
-      if (!acc[groupKey]) acc[groupKey] = [];
-      acc[groupKey].push(perm);
-      return acc;
-    }, {} as Record<string, Permission[]>);
-  }, [permissions]);
-
-  const allPermissionNames = useMemo(() => {
-    return Object.values(groupedPermissions)
-      .flat()
-      .map((perm) => perm.name);
-  }, [groupedPermissions]);
-
-  const editableNames = useMemo(() => allPermissionNames.filter(editableDirectPermission), [allPermissionNames]);
-  const directPermissions = selectedUser?.directPermissions;
-  const grantSourcesKnown = Array.isArray(directPermissions)
-    && Array.isArray(selectedUser?.rolePermissions)
-    && Boolean(selectedUser?.grantRevision);
-  const grantEditingDisabled = updatingPermissions || isEditingUser || !grantSourcesKnown || (!isSuperAdmin && !hasPermission('users.manage_permissions'));
-
-  const hasAllPermissionsSelected = useMemo(() => {
-    if (!selectedUser || editableNames.length === 0) return false;
-    return editableNames.every((permName) => hasGrant(selectedUser.directPermissions, permName));
-  }, [editableNames, selectedUser]);
-
-  function handleToggleAllPermissions() {
-    if (!selectedUser || grantEditingDisabled || !directPermissions || editableNames.length === 0) return;
-
-    const newPerms = updateDirectGrants(directPermissions, editableNames, !hasAllPermissionsSelected);
-
-    handleUpdatePermissions(selectedUser._id, newPerms);
-  }
-
-  /**
-   * Handle selecting a role group - loads that role's current permissions into the editor.
-   */
-  function handleSelectGroupRole(roleId: string) {
-    const role = roles.find(r => r._id === roleId);
-    if (role) {
-      setSelectedGroupRole(role);
-      setGroupPermissions([...role.permissions]);
-      setGroupPermissionsMessage(null);
-    } else {
-      setSelectedGroupRole(null);
-      setGroupPermissions([]);
-      setGroupPermissionsMessage(null);
-    }
-  }
-
-  /**
-   * Toggle a single permission in the group permissions editor.
-   */
-  function handleToggleGroupPermission(permName: string) {
-    setGroupPermissions(prev =>
-      prev.includes(permName)
-        ? prev.filter(p => p !== permName)
-        : [...prev, permName]
-    );
-  }
-
-  /**
-   * Toggle all permissions in a category for the group editor.
-   */
-  function handleToggleGroupCategory(categoryPerms: string[]) {
-    const allSelected = categoryPerms.every(p => groupPermissions.includes(p));
-    setGroupPermissions(prev =>
-      allSelected
-        ? prev.filter(p => !categoryPerms.includes(p))
-        : Array.from(new Set([...prev, ...categoryPerms]))
-    );
-  }
-
-  /**
-   * Toggle all permissions for the group editor.
-   */
-  function handleToggleAllGroupPermissions() {
-    if (allPermissionNames.length === 0) return;
-    const allSelected = allPermissionNames.every(p => groupPermissions.includes(p));
-    setGroupPermissions(allSelected ? [] : [...allPermissionNames]);
-  }
-
-  /**
-   * Apply the configured group permissions to all users in the selected role.
-   * Super admin only. After applying, individual user permissions can still be edited.
-   * Can optionally include inactive users if includeInactiveUsers is true.
-   */
-  async function handleApplyGroupPermissions() {
-    if (!selectedGroupRole) return;
-
-    const activeUsersInGroup = users.filter(u => u.role?.name === selectedGroupRole.name && u.isActive);
-    const allUsersInGroup = users.filter(u => u.role?.name === selectedGroupRole.name);
-    const inactiveCount = allUsersInGroup.length - activeUsersInGroup.length;
-    
-    const userScope = includeInactiveUsers && inactiveCount > 0 
-      ? `${activeUsersInGroup.length} active + ${inactiveCount} inactive` 
-      : activeUsersInGroup.length;
-    
-    const confirmMessage = `This will apply ${groupPermissions.length} permission(s) to ${userScope} user(s) in the "${selectedGroupRole.name}" group.\n\nIndividual user permissions can still be modified afterwards.\n\nContinue?`;
-
-    if (!confirm(confirmMessage)) return;
-
-    try {
-      setApplyingGroupPermissions(true);
-      setGroupPermissionsMessage(null);
-      const response = await applyGroupPermissions(selectedGroupRole._id, groupPermissions, includeInactiveUsers);
-      setGroupPermissionsMessage(`✓ ${response.message || `Permissions applied to ${response.usersUpdated} user(s)`}`);
-      // Refresh data to reflect changes
-      setSelectedGroupRole({ ...selectedGroupRole, permissions: groupPermissions });
-      await loadData();
-    } catch (err: any) {
-      console.error('Error applying group permissions:', err);
-      setGroupPermissionsMessage(`✗ Failed: ${err.message || 'Unknown error'}`);
-    } finally {
-      setApplyingGroupPermissions(false);
     }
   }
 
@@ -993,24 +805,6 @@ alert((response as any).message || 'User invited successfully');
   /**
    * Handles deleting a rep code.
    */
-  async function handleDeleteRepCode(id: string) {
-    if (!confirm('Are you sure you want to delete this rep code?')) {
-      return;
-    }
-
-    try {
-      setLoading(true);
-      setError(null);
-      await deleteRepCode(id);
-      setRepCodes(repCodes.filter(rc => rc._id !== id));
-      alert('Rep code deleted successfully');
-    } catch (err: any) {
-      console.error('Error deleting rep code:', err);
-      setError(err.message || 'Failed to delete rep code');
-    } finally {
-      setLoading(false);
-    }
-  }
 
   /**
    * Handles creating a new admin code.
@@ -1061,18 +855,6 @@ alert((response as any).message || 'User invited successfully');
   /**
    * Handles deleting an admin code.
    */
-  async function handleDeleteAdminCode(id: string) {
-    if (!confirm('Are you sure you want to delete this admin code?')) {
-      return;
-    }
-
-    try {
-      await deleteAdminCode(id);
-      setAdminCodes(adminCodes.filter(ac => ac._id !== id));
-    } catch (err: any) {
-      setError(err.message || 'Failed to delete admin code');
-    }
-  }
 
   /**
    * Handles creating a new status.
@@ -1129,21 +911,6 @@ alert((response as any).message || 'User invited successfully');
   /**
    * Handles deleting a status.
    */
-  async function handleDeleteStatus(id: string) {
-    if (!confirm('Are you sure you want to delete this status?')) {
-      return;
-    }
-
-    try {
-      await deleteStatus(id);
-      setStatuses(statuses.filter(s => s._id !== id));
-      alert('Status deleted successfully');
-      // Refresh the page to update statuses on other pages
-      window.location.reload();
-    } catch (err: any) {
-      setError(err.message || 'Failed to delete status');
-    }
-  }
 
   /**
    * Handles creating a new branch.
@@ -1199,19 +966,6 @@ alert((response as any).message || 'User invited successfully');
   /**
    * Handles deleting a branch.
    */
-  async function handleDeleteBranch(id: string) {
-    if (!confirm('Are you sure you want to delete this branch?')) {
-      return;
-    }
-
-    try {
-      await deleteBranch(id);
-      setBranches(branches.filter(b => b._id !== id));
-      alert('Branch deleted successfully');
-    } catch (err: any) {
-      setError(err.message || 'Failed to delete branch');
-    }
-  }
 
   /**
    * Calculates the next sort order for a new status.
@@ -1273,18 +1027,6 @@ alert((response as any).message || 'User invited successfully');
   /**
    * Handles deleting a technician.
    */
-  async function handleDeleteTechnician(id: string) {
-    if (!confirm('Are you sure you want to delete this technician?')) {
-      return;
-    }
-
-    try {
-      await deleteTechnician(id);
-      setTechnicians(technicians.filter(t => t._id !== id));
-    } catch (err: any) {
-      setError(err.message || 'Failed to delete technician');
-    }
-  }
 
   /**
    * Handles creating a new service description.
@@ -1333,18 +1075,6 @@ alert((response as any).message || 'User invited successfully');
   /**
    * Handles deleting a service description.
    */
-  async function handleDeleteDescription(id: string) {
-    if (!confirm('Are you sure you want to delete this service description?')) {
-      return;
-    }
-
-    try {
-      await deleteServiceDescription(id);
-      setDescriptions(descriptions.filter(d => d._id !== id));
-    } catch (err: any) {
-      setError(err.message || 'Failed to delete service description');
-    }
-  }
 
   /**
    * Handles creating a new job source.
@@ -1416,18 +1146,6 @@ alert((response as any).message || 'User invited successfully');
   /**
    * Handles deleting a job source.
    */
-  async function handleDeleteJobSource(id: string) {
-    if (!confirm('Are you sure you want to delete this job source?')) {
-      return;
-    }
-
-    try {
-      await deleteJobSource(id);
-      setJobSources(jobSources.filter(s => s._id !== id));
-    } catch (err: any) {
-      setError(err.message || 'Failed to delete job source');
-    }
-  }
 
   async function handleCreateMachineType() {
     if (!newMachineType.name.trim()) {
@@ -1468,15 +1186,6 @@ alert((response as any).message || 'User invited successfully');
     }
   }
 
-  async function handleDeleteMachineType(id: string) {
-    if (!confirm('Are you sure you want to delete this machine type?')) return;
-    try {
-      await deleteMachineType(id);
-      setMachineTypes(machineTypes.filter(t => t._id !== id));
-    } catch (err: any) {
-      setError(err.message || 'Failed to delete machine type');
-    }
-  }
 
   if (loading && users.length === 0) {
     return (
@@ -1603,9 +1312,9 @@ alert((response as any).message || 'User invited successfully');
 
         {/* Users Tab */}
         {activeTab === 'users' && (
-          <div className="flex gap-6">
+          <div className="flex flex-col gap-6 xl:flex-row">
             {/* Left Side - User List */}
-            <div className="flex-1 bg-white rounded-xl border border-gray-200 p-6">
+            <div className={selectedUser ? "hidden" : "flex-1 bg-white rounded-xl border border-gray-200 p-6"}>
               <div className="flex items-center justify-between mb-6">
                 <h3 className="text-xl font-bold text-ars-heading">Users</h3>
                 <button
@@ -1632,6 +1341,7 @@ alert((response as any).message || 'User invited successfully');
                 </button>
               </div>
 
+              <AccessWorkbook onSaved={() => {setSelectedGroupRole(null);void loadData();}} />
               {/* Search */}
               <div className="relative mb-6">
                 <Search className="absolute left-2 top-1/2 -translate-y-1/2 w-4 h-4 text-gray-400" />
@@ -1774,17 +1484,21 @@ alert((response as any).message || 'User invited successfully');
 
             {/* Right Side - User Details */}
             {selectedUser && (
-              <div className="w-96 bg-white rounded-xl border border-gray-200 p-6 h-fit sticky top-6">
+              <div className="order-first min-w-0 w-full bg-white rounded-xl border border-gray-200 p-4 sm:p-6 h-fit">
                 <div className="flex items-center justify-between mb-6">
                   <h3 className="text-lg font-bold text-ars-heading">User Details</h3>
+                  {!isEditingUser && <button type="button" className="rounded-md border px-3 py-2 text-sm font-semibold text-sky-800"
+                    onClick={() => document.getElementById('user-access-table')?.scrollIntoView()}>Permissions</button>}
                   <button
                     onClick={() => {
+                      if (updatingPermissions) return;
+                      ++viewing.current;
                       setSelectedUser(null);
                       setIsEditingUser(false);
                     }}
                     className="p-2 hover:bg-gray-100 rounded-lg transition-colors"
                   >
-                    <X className="w-5 h-5" />
+                    <span className="inline-flex items-center gap-2 text-sm">Back to users <X className="w-5 h-5" /></span>
                   </button>
                 </div>
 
@@ -1833,29 +1547,7 @@ alert((response as any).message || 'User invited successfully');
                       )}
                     </div>
                     <div>
-                      <label className="block text-[11px] font-medium text-gray-600 mb-1">Role</label>
-                      <select
-                        value={selectedUser.role._id}
-                        onChange={(e) => {
-                          const role = roles.find(r => r._id === e.target.value);
-                          if (role) {
-                            setSelectedUser({ ...selectedUser, role });
-                          }
-                        }}
-                        className="w-full pl-2 pr-10 py-2.5 border border-gray-300 rounded-[8px] focus:ring-2 focus:ring-ars-primary focus:border-transparent text-[13px] h-[38px] appearance-none"
-                        style={{
-                          backgroundImage: `url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='%23666' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpolyline points='6 9 12 15 18 9'%3E%3C/polyline%3E%3C/svg%3E")`,
-                          backgroundRepeat: 'no-repeat',
-                          backgroundPosition: 'right 0.75rem center',
-                          backgroundSize: '1rem'
-                        }}
-                      >
-                        {roles.map((role) => (
-                          <option key={role._id} value={role._id}>
-                            {role.name}
-                          </option>
-                        ))}
-                      </select>
+                      <p className="text-sm">Role · {selectedUser.role.name}. Use Individual access to change this role.</p>
                     </div>
                     <div>
                       <label className="block text-[11px] font-medium text-gray-600 mb-1">Admin Code</label>
@@ -2094,79 +1786,19 @@ alert((response as any).message || 'User invited successfully');
                       </div>
                     )}
                     <div>
-                      <label className="block text-sm font-semibold text-ars-body mb-2">Direct permissions</label>
-                      <p className="mb-3 text-xs text-ars-body">Checkboxes change individual access. Removing a direct grant leaves inherited access in place. Imports and ownership corrections are managed separately.</p>
-                      {!grantSourcesKnown && <p role="alert" className="mb-3 text-sm text-amber-800">Direct grants are unavailable. Reopen the user after checking the role and API version.</p>}
-                      <div className="flex items-center justify-between mb-3">
-                        <button
-                          type="button"
-                          onClick={handleToggleAllPermissions}
-                          disabled={grantEditingDisabled || editableNames.length === 0}
-                          className="text-xs text-ars-primary hover:text-ars-primary/80 underline disabled:opacity-50"
-                        >
-                          {hasAllPermissionsSelected ? 'Clear All' : 'Select All'}
-                        </button>
-                        <span className="text-xs text-ars-body">
-                          {editableNames.length === 0
-                            ? 'No permissions available'
-                            : `${editableNames.filter(perm => hasGrant(directPermissions, perm)).length} selected`}
-                        </span>
-                      </div>
-                      <div className="max-h-[32rem] overflow-y-auto space-y-2">
-
-                        {/* Permission groups sorted A→Z */}
-                        {Object.entries(groupedPermissions)
-                          .sort(([a], [b]) => a.localeCompare(b, undefined, { sensitivity: 'base' }))
-                          .map(([groupKey, perms]) => (
-                          <div key={groupKey} className="border border-gray-200 rounded-lg p-3">
-                            <div className="flex items-center justify-between mb-2">
-                              <p className="text-xs font-bold text-ars-heading">{groupKey}</p>
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  if (!selectedUser || grantEditingDisabled || !directPermissions) return;
-                                  const groupPermissionNames = perms.map((perm) => perm.name).filter(editableDirectPermission);
-                                  if (!groupPermissionNames.length) return;
-                                  const groupAllSelected = groupPermissionNames.every((permName) => hasGrant(directPermissions, permName));
-                                  const newPerms = updateDirectGrants(directPermissions, groupPermissionNames, !groupAllSelected);
-                                  handleUpdatePermissions(selectedUser._id, newPerms);
-                                }}
-                                disabled={grantEditingDisabled || !perms.some(perm => editableDirectPermission(perm.name))}
-                                className="text-[11px] text-ars-primary hover:text-ars-primary/80 underline disabled:opacity-50"
-                              >
-                                {perms.filter(perm => editableDirectPermission(perm.name)).length > 0 && perms.filter(perm => editableDirectPermission(perm.name)).every(perm => hasGrant(directPermissions, perm.name))
-                                  ? 'Clear All' : 'Select All'}
-                              </button>
-                            </div>
-                            <div className="space-y-1">
-                              {perms.map((perm) => (
-                                <label key={perm._id} className="flex items-center gap-2 cursor-pointer group">
-                                  <input
-                                    type="checkbox"
-                                    checked={hasGrant(directPermissions, perm.name)}
-                                    disabled={grantEditingDisabled || !editableDirectPermission(perm.name)}
-                                    onChange={(e) => {
-                                      if (grantEditingDisabled || !directPermissions || !editableDirectPermission(perm.name)) return;
-                                      const newPerms = updateDirectGrants(directPermissions, [perm.name], e.target.checked);
-                                      handleUpdatePermissions(selectedUser._id, newPerms);
-                                    }}
-                                    className="w-4 h-4 rounded border-gray-300 text-ars-primary focus:ring-ars-primary cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
-                                  />
-                                  <span className="text-sm text-ars-body group-hover:text-ars-heading">
-                                    {perm.description || perm.name}
-                                    <span className="block text-xs text-slate-600">
-                                      {hasGrant(directPermissions, perm.name) ? 'Direct · ' : ''}
-                                      {hasGrant(selectedUser.rolePermissions, perm.name) ? 'Role · ' : ''}
-                                      {!selectedUser.isActive ? 'Inactive account' : selectedUser.isSuperAdmin ? 'Effective: yes (Super Admin)' : hasGrant(selectedUser.permissions, perm.name) ? 'Effective: yes' : 'Effective: no'}
-                                      {!editableDirectPermission(perm.name) ? ' — Reserved / deferred' : ''}
-                                    </span>
-                                  </span>
-                                </label>
-                              ))}
-                            </div>
-                          </div>
-                        ))}
-
+                      {confirmedUser === selectedUser._id && <p role="status" className="mb-2 text-sm text-emerald-800">Access saved.</p>}
+                      <UserAccessEditor key={selectedUser._id + selectedUser.grantRevision}
+                        target={selectedUser} permissions={permissions} roles={roles} branches={branches}
+                        onBusy={busy => {
+                          if (busy) { ++viewing.current; setConfirmedUser(''); }
+                          setUpdatingPermissions(busy);
+                        }}
+                        onUser={(saved, confirmed) => {
+                          setSelectedUser(current => current?._id === saved._id ? saved : current);
+                          setUsers(list => list.map(u => u._id === saved._id ? saved : u));
+                          setConfirmedUser(confirmed ? saved._id : '');
+                        }} />
+                      <div className="mt-4 space-y-2">
                         {/* Admin Codes */}
                         <div className="border border-gray-200 rounded-lg p-3">
                           <p className="text-xs font-bold text-ars-heading mb-2">Admin Codes</p>
@@ -2239,21 +1871,6 @@ alert((response as any).message || 'User invited successfully');
                           </div>
                         </div>
 
-                        {/* Branch Access */}
-                        <div className="border border-gray-200 rounded-lg p-3">
-                          <p className="text-xs font-bold text-ars-heading mb-2">Branch Access</p>
-                          <p className="text-xs text-ars-body mb-3">
-                            Leave empty for unrestricted access to all branches.
-                          </p>
-                          <BranchPermissionsSection
-                            branches={branches}
-                            selectedBranches={selectedUser.branches ? selectedUser.branches.map((b: any) => typeof b === 'string' ? b : b._id) : []}
-                            onChange={(newBranches) => handleUpdateBranches(selectedUser._id, newBranches)}
-                            isLoading={updatingPermissions}
-                            disabled={updatingPermissions}
-                          />
-                        </div>
-
                       </div>
                     </div>
                     
@@ -2275,200 +1892,23 @@ alert((response as any).message || 'User invited successfully');
           </div>
         )}
 
-        {/* Group Permissions Tab */}
+        {/* Read the role without overwriting individual access. */}
         {activeTab === 'group-permissions' && (
-          <div className="space-y-6">
-            <div className="bg-white rounded-xl border border-gray-200 shadow-sm p-6">
-              <div className="flex items-center gap-3 mb-4">
-                <Shield className="w-6 h-6 text-ars-primary" />
-                <div>
-                  <h3 className="text-lg font-bold text-ars-heading">Group Permissions</h3>
-                  <p className="text-sm text-ars-body">Select a group (role) and apply permissions to all users in that group at once. Individual user permissions can still be modified afterwards.</p>
-                </div>
-              </div>
-
-              {/* Role/Group Selector */}
-              <div className="mb-6">
-                <label className="block text-sm font-semibold text-ars-body mb-2">Select Group</label>
-                <select
-                  value={selectedGroupRole?._id || ''}
-                  onChange={(e) => handleSelectGroupRole(e.target.value)}
-                  className="w-full max-w-md px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-ars-primary focus:border-ars-primary text-sm"
-                >
-                  <option value="">— Choose a group —</option>
-                  {roles
-                    .filter(r => r.isActive && r.name !== 'super_admin')
-                    .sort((a, b) => a.name.localeCompare(b.name))
-                    .map(role => (
-                      <option key={role._id} value={role._id}>
-                        {role.name.charAt(0).toUpperCase() + role.name.slice(1)} ({users.filter(u => u.role?.name === role.name && u.isActive).length} active users)
-                      </option>
-                    ))
-                  }
-                </select>
-              </div>
-
-              {/* Group Permissions Editor - shown when a group is selected */}
-              {selectedGroupRole && (
-                <div className="space-y-4">
-                  {/* Group info banner */}
-                  <div className="bg-blue-50 border border-blue-200 rounded-lg p-4 flex items-start gap-3">
-                    <Shield className="w-5 h-5 text-blue-600 mt-0.5 flex-shrink-0" />
-                    <div>
-                      <p className="text-sm font-semibold text-blue-800">
-                        Editing permissions for: <span className="text-blue-900">{selectedGroupRole.name.charAt(0).toUpperCase() + selectedGroupRole.name.slice(1)}</span>
-                      </p>
-                      <p className="text-xs text-blue-700 mt-1">
-                        {(() => {
-                          const activeCount = users.filter(u => u.role?.name === selectedGroupRole.name && u.isActive).length;
-                          const totalCount = users.filter(u => u.role?.name === selectedGroupRole.name).length;
-                          const inactiveCount = totalCount - activeCount;
-                          return inactiveCount > 0 
-                            ? `${activeCount} active user(s), ${inactiveCount} inactive user(s) in this group (${totalCount} total).`
-                            : `${activeCount} active user(s) in this group.`;
-                        })()}
-                        {' '}Configure the permissions below, then click "Apply to Group" to update all users at once.
-                      </p>
-                    </div>
-                  </div>
-
-                  {/* Users in this group */}
-                  <div className="border border-gray-200 rounded-lg p-3">
-                    <p className="text-xs font-bold text-ars-heading mb-2">Users in this group:</p>
-                    <div className="flex flex-wrap gap-2">
-                      {users
-                        .filter(u => u.role?.name === selectedGroupRole.name && u.isActive)
-                        .map(u => (
-                          <span key={u._id} className="inline-flex items-center gap-1 px-2 py-1 bg-gray-100 text-gray-700 rounded-full text-xs">
-                            <UserCheck className="w-3 h-3" />
-                            {u.firstName} {u.lastName}
-                          </span>
-                        ))
-                      }
-                      {users.filter(u => u.role?.name === selectedGroupRole.name && u.isActive).length === 0 && (
-                        <span className="text-xs text-ars-body italic">No active users in this group</span>
-                      )}
-                    </div>
-                  </div>
-
-                  {/* Global Toggle */}
-                  <div className="flex items-center justify-between">
-                    <button
-                      type="button"
-                      onClick={handleToggleAllGroupPermissions}
-                      disabled={applyingGroupPermissions || allPermissionNames.length === 0}
-                      className="text-xs text-ars-primary hover:text-ars-primary/80 underline disabled:opacity-50"
-                    >
-                      {allPermissionNames.length > 0 && allPermissionNames.every(p => groupPermissions.includes(p))
-                        ? 'Clear All'
-                        : 'Select All'}
-                    </button>
-                    <span className="text-xs text-ars-body">
-                      {groupPermissions.length} of {allPermissionNames.length} permissions selected
-                    </span>
-                  </div>
-
-                  {/* Permission categories */}
-                  <div className="max-h-[500px] overflow-y-auto space-y-2">
-                    {Object.entries(groupedPermissions)
-                      .sort(([a], [b]) => a.localeCompare(b, undefined, { numeric: true, sensitivity: 'base' }))
-                      .map(([groupKey, perms]) => {
-                        const groupPermNames = perms.map(p => p.name);
-                        const groupAllSelected = groupPermNames.every(p => groupPermissions.includes(p));
-                        return (
-                          <div key={groupKey} className="border border-gray-200 rounded-lg p-3">
-                            <div className="flex items-center justify-between mb-2">
-                              <p className="text-xs font-bold text-ars-heading">{groupKey}</p>
-                              <button
-                                type="button"
-                                onClick={() => handleToggleGroupCategory(groupPermNames)}
-                                disabled={applyingGroupPermissions}
-                                className="text-[11px] text-ars-primary hover:text-ars-primary/80 underline disabled:opacity-50"
-                              >
-                                {groupAllSelected ? 'Clear All' : 'Select All'}
-                              </button>
-                            </div>
-                            <div className="space-y-1">
-                              {perms.map(perm => (
-                                <label key={perm._id} className="flex items-center gap-2 cursor-pointer group">
-                                  <input
-                                    type="checkbox"
-                                    checked={groupPermissions.includes(perm.name)}
-                                    disabled={applyingGroupPermissions}
-                                    onChange={() => handleToggleGroupPermission(perm.name)}
-                                    className="w-4 h-4 rounded border-gray-300 text-ars-primary focus:ring-ars-primary cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
-                                  />
-                                  <span className="text-sm text-ars-body group-hover:text-ars-heading">
-                                    {perm.description || perm.name}
-                                  </span>
-                                </label>
-                              ))}
-                            </div>
-                          </div>
-                        );
-                      })}
-                  </div>
-
-                  {/* Success/error message */}
-                  {groupPermissionsMessage && (
-                    <div className={`rounded-lg p-3 text-sm font-medium ${
-                      groupPermissionsMessage.startsWith('✓')
-                        ? 'bg-green-50 border border-green-200 text-green-800'
-                        : 'bg-red-50 border border-red-200 text-red-800'
-                    }`}>
-                      {groupPermissionsMessage}
-                    </div>
-                  )}
-
-                  {/* Include inactive users checkbox */}
-                  <div className="flex items-center gap-3 p-3 bg-amber-50 border border-amber-200 rounded-lg">
-                    <input
-                      type="checkbox"
-                      id="includeInactiveUsers"
-                      checked={includeInactiveUsers}
-                      onChange={(e) => setIncludeInactiveUsers(e.target.checked)}
-                      disabled={applyingGroupPermissions}
-                      className="w-4 h-4 rounded border-gray-300 text-ars-primary focus:ring-ars-primary cursor-pointer"
-                    />
-                    <label htmlFor="includeInactiveUsers" className="text-sm text-amber-900 cursor-pointer">
-                      Also apply to inactive users in this group
-                    </label>
-                  </div>
-
-                  {/* Apply button */}
-                  <div className="flex items-center gap-4 pt-2">
-                    <button
-                      onClick={handleApplyGroupPermissions}
-                      disabled={applyingGroupPermissions || allPermissionNames.length === 0}
-                      className="px-6 py-2.5 bg-gradient-to-r from-[#f7c12b] to-[#f9d04a] text-[#383838] rounded-[8px] font-bold text-[14px] shadow-lg hover:shadow-xl transition-all duration-300 hover:scale-105 flex items-center gap-2 disabled:opacity-50 disabled:hover:scale-100"
-                    >
-                      {applyingGroupPermissions ? (
-                        <>
-                          <div className="animate-spin rounded-full h-4 w-4 border-b-2 border-[#383838]"></div>
-                          Applying...
-                        </>
-                      ) : (
-                        <>
-                          <Shield className="w-4 h-4" />
-                          APPLY TO GROUP
-                        </>
-                      )}
-                    </button>
-                    <p className="text-xs text-ars-body">
-                      This will set the selected permissions for all active users in the "{selectedGroupRole.name}" group.
-                    </p>
-                  </div>
-                </div>
-              )}
-
-              {!selectedGroupRole && (
-                <div className="text-center py-12 text-ars-body">
-                  <Shield className="w-12 h-12 mx-auto mb-3 text-gray-300" />
-                  <p className="text-sm">Select a group above to manage its permissions</p>
-                </div>
-              )}
-            </div>
-          </div>
+          <section className="space-y-3 rounded-xl border bg-white p-5">
+            <h3 className="text-lg font-bold">Role permissions</h3>
+            <AccessWorkbook onSaved={() => {setSelectedGroupRole(null);void loadData();}} />
+            <p className="text-sm">Review role defaults here. Use User Management to change an individual’s access.</p>
+            <select aria-label="Review role" className="w-full max-w-md rounded-lg border p-2"
+              value={selectedGroupRole?._id || ''} onChange={e => setSelectedGroupRole(roles.find(r => r._id === e.target.value) || null)}>
+              <option value="">Choose a role</option>
+              {roles.map(r => <option key={r._id} value={r._id}>{r.name}{!r.isActive ? ' (inactive)' : ''}</option>)}
+            </select>
+            {selectedGroupRole && <ul className="space-y-1 text-sm">
+              {superRole(selectedGroupRole.name) ? <li>Super Admin access is protected.</li> :
+                selectedGroupRole.permissions?.length ? selectedGroupRole.permissions.filter(key => !fixedPolicy(key)).map((key, i) =>
+                  <li key={key + i} className="break-all">{key}</li>) : <li>No role grants.</li>}
+            </ul>}
+          </section>
         )}
 
         {/* Imports Tab */}
@@ -2560,23 +2000,7 @@ alert((response as any).message || 'User invited successfully');
                       Select a branch to assign all imported jobs to. If not selected, defaults to JHB.
                     </p>
                   </div>
-                  <div className="flex items-center gap-2">
-                    <input
-                      type="checkbox"
-                      id="clear-jobs"
-                      checked={clearExisting && importType === 'jobs'}
-                      onChange={(e) => {
-                        setClearExisting(e.target.checked);
-                        if (e.target.checked && importType !== 'jobs') {
-                          setImportType('jobs');
-                        }
-                      }}
-                      className="w-4 h-4 rounded border-gray-300 text-ars-primary focus:ring-ars-primary"
-                    />
-                    <label htmlFor="clear-jobs" className="text-sm text-ars-body cursor-pointer">
-                      Clear existing jobs before importing
-                    </label>
-                  </div>
+                  
                   <button
                     onClick={handleImport}
                     disabled={!selectedFile || importing || importType !== 'jobs'}
@@ -2631,23 +2055,7 @@ alert((response as any).message || 'User invited successfully');
                       className="w-full px-2 py-2 border border-gray-300 rounded-[8px] focus:ring-2 focus:ring-ars-primary focus:border-transparent text-[13px] file:mr-4 file:py-1.5 file:px-4 file:rounded-[6px] file:border-0 file:text-[13px] file:font-semibold file:bg-gray-100 file:text-gray-700 hover:file:bg-gray-200 cursor-pointer"
                     />
                   </div>
-                  <div className="flex items-center gap-2">
-                    <input
-                      type="checkbox"
-                      id="clear-customers"
-                      checked={clearExisting && importType === 'customers'}
-                      onChange={(e) => {
-                        setClearExisting(e.target.checked);
-                        if (e.target.checked && importType !== 'customers') {
-                          setImportType('customers');
-                        }
-                      }}
-                      className="w-4 h-4 rounded border-gray-300 text-ars-primary focus:ring-ars-primary"
-                    />
-                    <label htmlFor="clear-customers" className="text-sm text-ars-body cursor-pointer">
-                      Clear existing customers before importing
-                    </label>
-                  </div>
+                  
                   <button
                     onClick={handleImport}
                     disabled={!selectedFile || importing || importType !== 'customers'}
@@ -2778,23 +2186,7 @@ alert((response as any).message || 'User invited successfully');
                       className="w-full px-2 py-2 border border-gray-300 rounded-[8px] focus:ring-2 focus:ring-ars-primary focus:border-transparent text-[13px] file:mr-4 file:py-1.5 file:px-4 file:rounded-[6px] file:border-0 file:text-[13px] file:font-semibold file:bg-gray-100 file:text-gray-700 hover:file:bg-gray-200 cursor-pointer"
                     />
                   </div>
-                  <div className="flex items-center gap-2">
-                    <input
-                      type="checkbox"
-                      id="clear-sales-leads"
-                      checked={clearExisting && importType === 'sales-leads'}
-                      onChange={(e) => {
-                        setClearExisting(e.target.checked);
-                        if (e.target.checked && importType !== 'sales-leads') {
-                          setImportType('sales-leads');
-                        }
-                      }}
-                      className="w-4 h-4 rounded border-gray-300 text-ars-primary focus:ring-ars-primary"
-                    />
-                    <label htmlFor="clear-sales-leads" className="text-sm text-ars-body cursor-pointer">
-                      Clear existing sales leads before importing
-                    </label>
-                  </div>
+                  
                   <button
                     onClick={handleImport}
                     disabled={!selectedFile || importing || importType !== 'sales-leads'}
@@ -3001,7 +2393,7 @@ alert((response as any).message || 'User invited successfully');
                       setImportResult(null);
                       setSelectedFile(null);
                       setImportType(null);
-                      setClearExisting(false);
+                      
                     }}
                     className="p-2 hover:bg-gray-100 rounded-lg transition-colors"
                   >
@@ -3113,7 +2505,7 @@ alert((response as any).message || 'User invited successfully');
                     setImportResult(null);
                     setSelectedFile(null);
                     setImportType(null);
-                    setClearExisting(false);
+                    
                   }}
                   className="mt-4 w-full px-4 py-2.5 bg-gradient-to-r from-[#f7c12b] to-[#f9d04a] text-[#383838] rounded-[8px] font-bold text-[14px] shadow-lg hover:shadow-xl transition-all duration-300 hover:scale-105"
                 >
@@ -3324,13 +2716,7 @@ alert((response as any).message || 'User invited successfully');
                       >
                         <Edit2 className="w-4 h-4" />
                       </button>
-                      <button
-                        onClick={() => handleDeleteStatus(status._id)}
-                        className="p-2 text-red-600 hover:bg-red-50 rounded-lg transition-colors"
-                        title="Delete status"
-                      >
-                        <X className="w-4 h-4" />
-                      </button>
+                      
                     </div>
                   </div>
                 ))}
@@ -3535,13 +2921,7 @@ alert((response as any).message || 'User invited successfully');
                       >
                         <Edit2 className="w-4 h-4" />
                       </button>
-                      <button
-                        onClick={() => handleDeleteBranch(branch._id)}
-                        className="p-2 text-red-600 hover:bg-red-50 rounded-lg transition-colors"
-                        title="Delete branch"
-                      >
-                        <X className="w-4 h-4" />
-                      </button>
+                      
                     </div>
                   </div>
                 ))}
@@ -3850,13 +3230,7 @@ alert((response as any).message || 'User invited successfully');
                       >
                         <Edit2 className="w-4 h-4" />
                       </button>
-                      <button
-                        onClick={() => handleDeleteRepCode(repCode._id)}
-                        className="p-2 text-red-600 hover:bg-red-50 rounded-lg transition-colors"
-                        title="Delete rep code"
-                      >
-                        <X className="w-4 h-4" />
-                      </button>
+                      
                     </div>
                   </div>
                 ))}
@@ -4040,13 +3414,7 @@ alert((response as any).message || 'User invited successfully');
                       >
                         <Edit2 className="w-4 h-4" />
                       </button>
-                      <button
-                        onClick={() => handleDeleteAdminCode(adminCode._id)}
-                        className="p-2 text-red-600 hover:bg-red-50 rounded-lg transition-colors"
-                        title="Delete admin code"
-                      >
-                        <X className="w-4 h-4" />
-                      </button>
+                      
                     </div>
                   </div>
                 ))}
@@ -4248,13 +3616,7 @@ alert((response as any).message || 'User invited successfully');
                       >
                         <Edit2 className="w-4 h-4" />
                       </button>
-                      <button
-                        onClick={() => handleDeleteTechnician(technician._id)}
-                        className="p-2 text-red-600 hover:bg-red-50 rounded-lg transition-colors"
-                        title="Delete technician"
-                      >
-                        <X className="w-4 h-4" />
-                      </button>
+                      
                     </div>
                   </div>
                 ))}
@@ -4408,13 +3770,7 @@ alert((response as any).message || 'User invited successfully');
                       >
                         <Edit2 className="w-4 h-4" />
                       </button>
-                      <button
-                        onClick={() => handleDeleteDescription(description._id)}
-                        className="p-2 text-red-600 hover:bg-red-50 rounded-lg transition-colors"
-                        title="Delete description"
-                      >
-                        <X className="w-4 h-4" />
-                      </button>
+                      
                     </div>
                   </div>
                 ))}
@@ -4591,15 +3947,7 @@ alert((response as any).message || 'User invited successfully');
                       >
                         <Edit2 className="w-4 h-4" />
                       </button>
-                      {!source.isDefault && (
-                        <button
-                          onClick={() => handleDeleteJobSource(source._id)}
-                          className="p-2 text-red-600 hover:bg-red-50 rounded-lg transition-colors"
-                          title="Delete job source"
-                        >
-                          <X className="w-4 h-4" />
-                        </button>
-                      )}
+                      
                     </div>
                   </div>
                 ))}
@@ -4770,13 +4118,7 @@ alert((response as any).message || 'User invited successfully');
                           >
                             <Edit2 className="w-4 h-4" />
                           </button>
-                          <button
-                            onClick={() => handleDeleteMachineType(mt._id)}
-                            className="p-2 text-red-600 hover:bg-red-50 rounded-lg transition-colors"
-                            title="Delete machine type"
-                          >
-                            <X className="w-4 h-4" />
-                          </button>
+                          
                         </div>
                       </div>
                     ))}
@@ -5437,7 +4779,7 @@ alert((response as any).message || 'User invited successfully');
                     className="w-full px-4 py-2.5 border border-gray-300 rounded-xl focus:ring-2 focus:ring-ars-primary focus:border-transparent text-[15px]"
                   >
                     <option value="">Select Role</option>
-                    {roles.map((role) => (
+                    {roles.filter(role => role.isActive && !superRole(role.name)).map((role) => (
                       <option key={role._id} value={role._id}>
                         {role.name}
                       </option>

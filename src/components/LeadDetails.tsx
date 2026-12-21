@@ -1,7 +1,7 @@
 import { useState, useEffect, useRef } from 'react';
 import { useAuth } from '../contexts/AuthContext';
-import { getJob, updateJob, getMachinesByCustomer, createMachine, updateMachine, getTechnicians, getRepCodes, getCustomers, getActivities, getServiceDescriptions, getJobSources, getMachineTypes, deleteJob, uploadRSRDocument, getRSRDocuments, getRSRDocumentUrl, createJobNote, getJobNotes, uploadJobNoteAttachment, getJobNoteAttachmentUrl, deleteJobNote, openInspectionPrint, resolveCanonicalMachineSelections, type Job, type Status, type Branch, type Machine, type Technician, type RepCode, type Customer, type Activity, type ServiceDescription, type JobSource, type MachineType, type OverdueJob, type JobRSRDocument, type JobNote, type JobNoteAttachment } from '../lib/api';
-import { X, Edit, Save, Clock, User, Trash2, FileText, Paperclip, Upload, Download, Plus, ChevronDown, ChevronUp, Eye } from 'lucide-react';
+import { getJob, updateJob, getMachinesByCustomer, createMachine, updateMachine, getTechnicians, getRepCodes, getCustomers, getActivities, getServiceDescriptions, getJobSources, getMachineTypes, uploadRSRDocument, getRSRDocuments, getRSRDocumentUrl, createJobNote, getJobNotes, uploadJobNoteAttachment, getJobNoteAttachmentUrl, openInspectionPrint, resolveCanonicalMachineSelections, type Job, type Status, type Branch, type Machine, type Technician, type RepCode, type Customer, type Activity, type ServiceDescription, type JobSource, type MachineType, type OverdueJob, type JobRSRDocument, type JobNote, type JobNoteAttachment } from '../lib/api';
+import { X, Edit, Save, Clock, User, FileText, Paperclip, Upload, Download, Plus, ChevronDown, ChevronUp, Eye } from 'lucide-react';
 import { OriginatingRfqPanel } from './OriginatingRfqPanel';
 import { HelpIcon } from './ui';
 import { helpContent } from '../config/helpContent';
@@ -83,7 +83,7 @@ export function LeadDetails({ lead: initialLead, statuses, branches, adminCodes 
   const [editingMachine, setEditingMachine] = useState<Machine | null>(null);
   const showInlineMachineCreate = false;
   const mayEditMachine = (m: Machine) => (isSuperAdmin ||
-    (hasPermission('machines.manage') && user?.role?.name?.trim().toLowerCase() !== 'technician'))
+    (hasPermission('machines.update') && user?.role?.name?.trim().toLowerCase() !== 'technician'))
     && m.dbStatus === 'active' && m.isActive !== false && !m.officeArchivedAt && !m.isReadOnly
     && m.mergeStatus !== 'merged' && m.redirectStatus !== 'redirected' && !m.canonicalMachineId;
   const [newMachine, setNewMachine] = useState({
@@ -117,8 +117,6 @@ export function LeadDetails({ lead: initialLead, statuses, branches, adminCodes 
   const [activities, setActivities] = useState<Activity[]>([]);
   const [loadingActivities, setLoadingActivities] = useState(false);
   const [showActivityHistory, setShowActivityHistory] = useState(false);
-  const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
-  const [deleting, setDeleting] = useState(false);
   const [followUpReminder, setFollowUpReminder] = useState<OverdueJob | null>(null);
   const [followUpSubmitting, setFollowUpSubmitting] = useState(false);
   const [activeFollowUpLevel, setActiveFollowUpLevel] = useState<number | null>(null);
@@ -459,21 +457,6 @@ export function LeadDetails({ lead: initialLead, statuses, branches, adminCodes 
       setError(err.message || 'Failed to create note');
     } finally {
       setUploadingNote(false);
-    }
-  }
-
-  /**
-   * Handles deleting a note (super admin only).
-   */
-  async function handleDeleteNote(noteId: string) {
-    if (!window.confirm('Are you sure you want to delete this note?')) return;
-
-    try {
-      await deleteJobNote(noteId);
-      await loadNotes();
-      onUpdate();
-    } catch (err: any) {
-      setError(err.message || 'Failed to delete note');
     }
   }
 
@@ -924,6 +907,7 @@ export function LeadDetails({ lead: initialLead, statuses, branches, adminCodes 
       // Include bookings array (ensure it's properly formatted)
       if (payload.bookings && Array.isArray(payload.bookings)) {
         payload.bookings = payload.bookings.map((b: any) => ({
+          bookingId: b.bookingId, bookingRevision: b.bookingRevision,
           technicianId: b.technicianId,
           startDate: b.startDate,
           endDate: b.endDate,
@@ -1057,25 +1041,6 @@ export function LeadDetails({ lead: initialLead, statuses, branches, adminCodes 
     }
   }
 
-  /**
-   * Handles deleting the job.
-   */
-  async function handleDelete() {
-    setDeleting(true);
-    setError('');
-    try {
-      await deleteJob(job._id);
-      setShowDeleteConfirm(false);
-      onUpdate(); // Refresh the job list
-      onClose(); // Close the details modal
-    } catch (err: any) {
-      setError(err.message || 'Failed to delete job');
-      setShowDeleteConfirm(false);
-    } finally {
-      setDeleting(false);
-    }
-  }
-
   function formatDate(date: string | Date | undefined): string {
     if (!date) return '-';
     const d = typeof date === 'string' ? new Date(date) : date;
@@ -1095,7 +1060,7 @@ export function LeadDetails({ lead: initialLead, statuses, branches, adminCodes 
   }
 
   // Allow editing for anyone with jobs.update (reps included)
-  const canEdit = isSuperAdmin || isAdmin || hasPermission('jobs.update');
+  const canEdit = isSuperAdmin || hasPermission('jobs.update');
 
   // Debug logging
   useEffect(() => {
@@ -1209,20 +1174,6 @@ export function LeadDetails({ lead: initialLead, statuses, branches, adminCodes 
                       type="button"
                     >
                       CANCEL
-                    </button>
-                  )}
-                  {isSuperAdmin && !isEditing && (
-                    <button
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        setShowDeleteConfirm(true);
-                      }}
-                      disabled={loading || deleting}
-                      className="px-4 py-2 bg-red-500/20 hover:bg-red-500/30 rounded-lg transition-all flex items-center gap-2 disabled:opacity-50 disabled:cursor-not-allowed text-red-100 hover:text-white font-bold text-[14px] uppercase"
-                      type="button"
-                    >
-                      <Trash2 className="w-4 h-4" />
-                      DELETE JOB
                     </button>
                   )}
                 </>
@@ -1700,7 +1651,7 @@ export function LeadDetails({ lead: initialLead, statuses, branches, adminCodes 
                             }}
                             style={{ fontSize: '15px' }} className="px-3 py-2 border border-gray-300 rounded-[8px] w-40"
                           />
-                          <button 
+                          {!booking.bookingId && (<button 
                             type="button"
                             onMouseDown={(e) => {
                               e.preventDefault();
@@ -1717,7 +1668,7 @@ export function LeadDetails({ lead: initialLead, statuses, branches, adminCodes 
                             style={{ pointerEvents: 'auto', zIndex: 10 }}
                           >
                             Remove
-                          </button>
+                          </button>)}
                         </div>
                       ))}
                       <button type="button" onClick={() => {
@@ -2803,16 +2754,7 @@ export function LeadDetails({ lead: initialLead, statuses, branches, adminCodes 
                                 </span>
                               </div>
                             </div>
-                            {isSuperAdmin && (
-                              <button
-                                onClick={() => handleDeleteNote(note._id)}
-                                className="p-2 text-red-600 hover:bg-red-50 rounded-lg transition-colors"
-                                title="Delete Note"
-                                type="button"
-                              >
-                                <Trash2 className="w-4 h-4" />
-                              </button>
-                            )}
+                            
                           </div>
                           <p className="text-sm text-gray-700 whitespace-pre-wrap ml-6 mb-2">{note.text}</p>
                           {note.attachments && note.attachments.length > 0 && (
@@ -3010,63 +2952,6 @@ export function LeadDetails({ lead: initialLead, statuses, branches, adminCodes 
         </div>
       </div>
     </div>
-
-      {/* Delete Confirmation Modal */}
-      {showDeleteConfirm && (
-        <div className="fixed inset-0 bg-black/70 backdrop-blur-sm flex items-center justify-center z-[60]" onClick={() => setShowDeleteConfirm(false)}>
-          <div className="bg-white rounded-2xl shadow-2xl max-w-md w-full mx-4" onClick={(e) => e.stopPropagation()}>
-            <div className="p-6">
-              <div className="flex items-center gap-3 mb-4">
-                <div className="w-12 h-12 bg-red-100 rounded-full flex items-center justify-center">
-                  <Trash2 className="w-6 h-6 text-red-600" />
-                </div>
-                <div>
-                  <h3 className="text-lg font-bold text-gray-900">Delete Job</h3>
-                  <p className="text-sm text-gray-600">This action cannot be undone</p>
-                </div>
-              </div>
-              
-              <div className="mb-6">
-                <p className="text-gray-700 mb-2">
-                  Are you sure you want to delete job <strong>{job.jobNumber}</strong>?
-                </p>
-                <div className="bg-red-50 border border-red-200 rounded-lg p-3">
-                  <p className="text-sm text-red-800">
-                    <strong>Warning:</strong> This will permanently delete the job and all associated data. This action cannot be reversed.
-                  </p>
-                </div>
-              </div>
-
-              <div className="flex items-center gap-3 justify-end">
-                <button
-                  onClick={() => setShowDeleteConfirm(false)}
-                  disabled={deleting}
-                  className="px-4 py-2 text-gray-600 hover:text-gray-800 disabled:opacity-50 font-bold text-[14px] uppercase"
-                >
-                  CANCEL
-                </button>
-                <button
-                  onClick={handleDelete}
-                  disabled={deleting}
-                  className="px-6 py-2 bg-red-600 hover:bg-red-700 text-white rounded-lg font-bold text-[14px] transition-colors disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-2"
-                >
-                  {deleting ? (
-                    <>
-                      <div className="w-4 h-4 border-2 border-white/30 border-t-white rounded-full animate-spin" />
-                      DELETING...
-                    </>
-                  ) : (
-                    <>
-                      <Trash2 className="w-4 h-4" />
-                      DELETE JOB
-                    </>
-                  )}
-                </button>
-              </div>
-            </div>
-          </div>
-        </div>
-      )}
 
       {/* RSR Document Preview Modal */}
       {showRSRPreview && previewRSR && (

@@ -1,3 +1,4 @@
+import { salesReadDenied } from '../lib/userAccess';
 import React, { useState, useEffect } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import {
@@ -34,11 +35,11 @@ interface SalesLeadsContainerProps {
  * Mobile keeps the nicer pill-tab layout; desktop keeps the classic tab bar.
  */
 const SalesLeadsContainer: React.FC<SalesLeadsContainerProps> = ({ branches, repCodes }) => {
-  const { hasPermission, isSuperAdmin } = useAuth();
+  const { user, hasPermission, isSuperAdmin } = useAuth();
   const isMobile = useIsMobile();
   // Super admins use Pending Approvals in the main nav — not the Sales Leads Requests tab.
   const canViewRequests =
-    !isSuperAdmin &&
+    !isSuperAdmin && !salesReadDenied(user) &&
     (hasPermission(SALES_REQUEST_PERMISSIONS.READ) ||
       hasPermission(SALES_REQUEST_PERMISSIONS.CREATE) ||
       hasPermission(SALES_REQUEST_PERMISSIONS.VIEW_ALL));

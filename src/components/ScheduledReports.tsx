@@ -4,7 +4,6 @@
  * - List all reports with status, schedule, last run info
  * - Create / Edit report with full configuration
  * - Toggle active/inactive
- * - Delete (with confirmation)
  * - "Send Now" for immediate test delivery
  */
 
@@ -15,7 +14,7 @@ import {
   Mail,
   Plus,
   Edit2,
-  Trash2,
+
   Send,
   ToggleLeft,
   ToggleRight,
@@ -36,7 +35,7 @@ import {
   createScheduledReport,
   updateScheduledReport,
   toggleScheduledReport,
-  deleteScheduledReport,
+
   sendScheduledReportNow,
   previewScheduledReport,
   getBranches,
@@ -301,9 +300,6 @@ export function ScheduledReports({ allUsers }: ScheduledReportsProps) {
   const [previewing, setPreviewing] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
 
-  // Delete confirmation
-  const [deletingId, setDeletingId] = useState<string | null>(null);
-  const [deleteConfirm, setDeleteConfirm] = useState<string | null>(null);
 
   // Sending now
   const [sendingId, setSendingId] = useState<string | null>(null);
@@ -438,22 +434,6 @@ export function ScheduledReports({ allUsers }: ScheduledReportsProps) {
     }
   }
 
-  // ── Delete ────────────────────────────────────────────
-
-  async function handleDelete(id: string) {
-    if (deleteConfirm !== id) { setDeleteConfirm(id); return; }
-    setDeletingId(id);
-    try {
-      await deleteScheduledReport(id);
-      setReports((prev) => prev.filter((r) => r._id !== id));
-      setDeleteConfirm(null);
-      flash('Report deleted');
-    } catch (e: any) {
-      setError(e?.message || 'Failed to delete report');
-    } finally {
-      setDeletingId(null);
-    }
-  }
 
   // ── Send Now ──────────────────────────────────────────
 
@@ -542,9 +522,7 @@ export function ScheduledReports({ allUsers }: ScheduledReportsProps) {
         <div className="space-y-3">
           {reports.map((report) => {
             const recipientCount = report.recipients.length;
-            const isDeleting = deletingId === report._id;
             const isSending = sendingId === report._id;
-            const confirmingDelete = deleteConfirm === report._id;
 
             return (
               <div key={report._id} className={`bg-white border rounded-xl p-5 transition-all ${report.isActive ? 'border-gray-200' : 'border-gray-100 opacity-70'}`}>
@@ -639,15 +617,6 @@ export function ScheduledReports({ allUsers }: ScheduledReportsProps) {
                       {report.isActive ? <ToggleRight className="w-5 h-5 text-green-500" /> : <ToggleLeft className="w-5 h-5" />}
                     </button>
 
-                    {/* Delete */}
-                    <button
-                      onClick={() => handleDelete(report._id)}
-                      disabled={isDeleting}
-                      title={confirmingDelete ? 'Click again to confirm' : 'Delete'}
-                      className={`p-2 rounded-lg transition-colors disabled:opacity-50 ${confirmingDelete ? 'bg-red-100 text-red-700' : 'text-gray-500 hover:bg-red-50 hover:text-red-600'}`}
-                    >
-                      {isDeleting ? <Loader2 className="w-4 h-4 animate-spin" /> : <Trash2 className="w-4 h-4" />}
-                    </button>
                   </div>
                 </div>
               </div>

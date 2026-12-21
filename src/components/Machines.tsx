@@ -110,8 +110,10 @@ export function Machines() {
   const canManageMachines = isSuperAdmin || hasPermission('machines.manage');
 
   // An Office user linked to a technician retains their Office permissions.
-  const canWriteMachine = canManageMachines && (isSuperAdmin || user?.role?.name?.trim().toLowerCase() !== 'technician');
-  const editable = (machine: Machine) => canWriteMachine && machine.dbStatus === 'active'
+  const officeActor = isSuperAdmin || (!!user?.role?.name && user.role.name.trim().toLowerCase() !== 'technician');
+  const canWriteMachine = officeActor && hasPermission('machines.create');
+  const canUpdateMachine = officeActor && hasPermission('machines.update');
+  const editable = (machine: Machine) => canUpdateMachine && machine.dbStatus === 'active'
     && !isRetiredMachine(machine) && !isOfficeArchivedMachine(machine);
   const canRelinkCash = (machine: Machine) => isSuperAdmin && editable(machine)
     && !machine.customer && !!machine.cashCustomer?.trim();

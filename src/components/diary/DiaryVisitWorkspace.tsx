@@ -1,3 +1,4 @@
+import { salesReadDenied } from '../../lib/userAccess';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
@@ -745,12 +746,12 @@ const DiaryVisitWorkspace: React.FC<DiaryVisitWorkspaceProps> = ({
     let cancelled = false;
     void (async () => {
       try {
-        const canLookupSalesRequestDraft =
+        const canLookupSalesRequestDraft = !salesReadDenied(user) && (
           hasPermission(SALES_REQUEST_PERMISSIONS.READ) ||
           hasPermission(SALES_REQUEST_PERMISSIONS.CREATE) ||
           hasPermission(SALES_REQUEST_PERMISSIONS.UPDATE) ||
           hasPermission(SALES_REQUEST_PERMISSIONS.SUBMIT) ||
-          Boolean(user?.isSuperAdmin);
+          Boolean(user?.isSuperAdmin));
 
         if (plannerFormType && !isCompletedVisit) {
           const [crmSource, editable] = await Promise.all([

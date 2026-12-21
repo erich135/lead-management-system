@@ -16,7 +16,7 @@ interface LeadsListProps {
 
 
 export function LeadsList({ onLeadClick, onCreateNew, statuses, branches, refreshKey }: LeadsListProps) {
-  const { user, isSuperAdmin } = useAuth();
+  const { user, isSuperAdmin, hasPermission } = useAuth();
   const [jobs, setJobs] = useState<Job[]>([]);
   const [filteredJobs, setFilteredJobs] = useState<Job[]>([]);
   const [overdueJobs, setOverdueJobs] = useState<OverdueJob[]>([]);
@@ -1156,13 +1156,13 @@ export function LeadsList({ onLeadClick, onCreateNew, statuses, branches, refres
                 <FileText className="w-16 h-16 text-gray-400 mx-auto mb-4" />
                 <h3 className="text-xl font-bold text-ars-heading mb-2">No jobs found</h3>
                 <p className="text-ars-body mb-6">Try adjusting your filters or search term</p>
-                <button
+                {hasPermission('jobs.create') && <button
                   onClick={onCreateNew}
                   className="inline-flex items-center gap-2 bg-gradient-to-r from-[#f7c12b] to-[#f9d04a] text-[#383838] px-6 py-3 rounded-[8px] font-bold text-[14px] shadow-lg hover:shadow-xl transition-all duration-300 hover:scale-105"
                 >
                   <Sparkles className="w-5 h-5" />
                   Create New Job
-                </button>
+                </button>}
               </div>
             ) : (
               <>
@@ -1562,12 +1562,12 @@ export function LeadsList({ onLeadClick, onCreateNew, statuses, branches, refres
       )}
 
       {/* Floating Action Button — clear of mobile bottom nav; desktop position unchanged */}
-      <button
+      {hasPermission('jobs.create') && <button
         onClick={onCreateNew}
         className="fixed bottom-24 right-4 z-40 flex h-14 w-14 items-center justify-center rounded-full bg-ars-primary text-white shadow-2xl md:bottom-8 md:right-8"
       >
         <Plus className="w-6 h-6" />
-      </button>
+      </button>}
 
       {/* Job Details Modal */}
       {selectedJob && (

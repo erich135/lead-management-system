@@ -161,6 +161,8 @@ export function SystemManagement() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [searchTerm, setSearchTerm] = useState('');
+  const [hideInactive, setHideInactive] = useState(false);
+  const directoryRequest = useRef(0);
   const [selectedUser, setSelectedUser] = useState<User | null>(null);
   const profileBeforeEdit = useRef<User | null>(null);
   const [isEditingUser, setIsEditingUser] = useState(false);
@@ -292,7 +294,7 @@ export function SystemManagement() {
     if (activeTab === 'reference' || activeTab === 'scheduled-reports' || showInviteForm) {
       loadReferenceData();
     }
-  }, [currentPage, searchTerm, activeTab, showInviteForm]);
+  }, [currentPage, searchTerm, hideInactive, activeTab, showInviteForm]);
 
   /**
    * Loads the current technician app APK release metadata.
@@ -457,6 +459,7 @@ export function SystemManagement() {
    * Loads users, roles, and permissions from the API.
    */
   async function loadData() {
+    const request = ++directoryRequest.current;
     try {
       setLoading(true);
       setError(null);
@@ -467,9 +470,16 @@ export function SystemManagement() {
         page: currentPage,
         limit: itemsPerPage,
         search: searchTerm || undefined,
+        activeOnly: hideInactive,
       });
+      if (request !== directoryRequest.current) return;
+      const lastPage = usersResponse.pagination?.pages || 1;
+      if (currentPage > lastPage) {
+        setCurrentPage(lastPage);
+        return;
+      }
       setUsers(usersResponse.users || []);
-      setTotalPages(usersResponse.pagination?.pages || 1);
+      setTotalPages(lastPage);
 
       // Load roles and permissions (only once)
       if (roles.length === 0) {
@@ -480,10 +490,11 @@ export function SystemManagement() {
       const permsResponse = await getPermissions({ isActive: true });
       setPermissions(permsResponse.permissions || []);
     } catch (err: any) {
+      if (request !== directoryRequest.current) return;
       console.error('Error loading system data:', err);
       setError(err.message || 'Failed to load system data');
     } finally {
-      setLoading(false);
+      if (request === directoryRequest.current) setLoading(false);
     }
   }
 
@@ -1370,20 +1381,39 @@ alert((response as any).message || 'User invited successfully');
               {exportError && <p role="alert" className="text-red-700 mb-3">Could not export user permissions. Please retry.</p>}
               <AccessWorkbook onSaved={() => {setSelectedGroupRole(null);void loadData();}} />
               {/* Search */}
-              <div className="relative mb-6">
-                <Search className="absolute left-2 top-1/2 -translate-y-1/2 w-4 h-4 text-gray-400" />
-                <input
-                  type="text"
-                  placeholder="Search users by name or email..."
-                  value={searchTerm}
-                  onChange={(e) => {
-                    setSearchTerm(e.target.value);
-                    setCurrentPage(1);
-                  }}
-                  className="w-full pl-8 pr-2 py-2.5 border border-gray-300 rounded-[8px] focus:ring-2 focus:ring-ars-primary focus:border-transparent bg-white text-[13px] h-[38px]"
-                />
+              <div className="mb-6 flex flex-col gap-3 sm:flex-row sm:items-center">
+                <div className="relative min-w-0 flex-1">
+                  <Search className="absolute left-2 top-1/2 -translate-y-1/2 w-4 h-4 text-gray-400" />
+                  <input
+                    type="text"
+                    placeholder="Search users by name or email..."
+                    value={searchTerm}
+                    onChange={(e) => {
+                      setSearchTerm(e.target.value);
+                      setCurrentPage(1);
+                    }}
+                    className="w-full pl-8 pr-2 py-2.5 border border-gray-300 rounded-[8px] focus:ring-2 focus:ring-ars-primary focus:border-transparent bg-white text-[13px] h-[38px]"
+                  />
+                </div>
+                <label className="flex cursor-pointer items-center gap-2 whitespace-nowrap text-sm font-medium text-ars-heading">
+                  <input
+                    type="checkbox"
+                    checked={hideInactive}
+                    onChange={(e) => {
+                      setHideInactive(e.target.checked);
+                      setCurrentPage(1);
+                    }}
+                    className="h-4 w-4 accent-ars-primary"
+                  />
+                  Hide Inactive
+                </label>
               </div>
 
+              {!loading && !error && users.length === 0 && (
+                <p role="status" className="text-sm text-ars-body">
+                  {hideInactive ? 'No active users match your search.' : 'No users found.'}
+                </p>
+              )}
               {/* User List */}
               <div className="space-y-3">
                 {users.map((user) => (

@@ -1,3 +1,4 @@
+import { jobCreationBranches } from '../lib/repBranchSelection';
 /**
  * Diary component for displaying technician bookings and scheduled jobs.
  * Shows jobs with booked dates and technicians in a calendar/diary view.
@@ -956,7 +957,9 @@ interface QuickBookModalProps {
   onBooked: () => void;
 }
 
-function QuickBookModal({ date, branches, allTechnicians, onClose, onBooked }: QuickBookModalProps) {
+function QuickBookModal({ date, branches: allBranches, allTechnicians, onClose, onBooked }: QuickBookModalProps) {
+  const { user } = useAuth();
+  const branches = jobCreationBranches(allBranches, user);
   const [clientName, setClientName] = useState('');
   const [customerSearch, setCustomerSearch] = useState('');
   const [customerResults, setCustomerResults] = useState<Customer[]>([]);
@@ -1033,8 +1036,8 @@ function QuickBookModal({ date, branches, allTechnicians, onClose, onBooked }: Q
       setErrorMsg('Job type is required');
       return;
     }
-    if (!branchId) {
-      setErrorMsg('Branch is required');
+    if (!branches.some(b => b._id === branchId)) {
+      setErrorMsg('Select an accessible branch or contact an administrator.');
       return;
     }
 
@@ -1214,7 +1217,8 @@ function QuickBookModal({ date, branches, allTechnicians, onClose, onBooked }: Q
               </div>
 
               {/* Branch */}
-              {branches.length > 1 && (
+              {branches.length === 0 && <p role="alert">No accessible branch. Contact an administrator.</p>}
+              {branches.length > 0 && (
                 <div>
                   <label className="block text-sm font-medium text-gray-700 mb-1">
                     Branch <span className="text-red-500">*</span>

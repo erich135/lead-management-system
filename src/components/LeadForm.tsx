@@ -5,7 +5,9 @@ import { HelpIcon } from './ui';
 import { helpContent } from '../config/helpContent';
 import { SmartDateInput } from './SmartDateInput';
 import { isCanonicalMachineSelectable } from '../lib/canonicalMachines';
-import { firstLinkedBranchId } from '../lib/repBranchSelection';
+import { useAuth } from '../contexts/AuthContext';
+import { useMemo } from 'react';
+import { firstLinkedBranchId, jobCreationBranches } from '../lib/repBranchSelection';
 
 export interface InspectionJobPrefill {
   inspectionId: string;
@@ -31,7 +33,9 @@ interface LeadFormProps {
  * Form component for creating a new job.
  * Uses the new API structure with proper types and error handling.
  */
-export function LeadForm({ statuses, branches, onClose, onSaved, onJobCreated, inspectionFollowUp }: LeadFormProps) {
+export function LeadForm({ statuses, branches: allBranches, onClose, onSaved, onJobCreated, inspectionFollowUp }: LeadFormProps) {
+  const { user } = useAuth();
+  const branches = useMemo(() => jobCreationBranches(allBranches, user), [allBranches, user]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [technicians, setTechnicians] = useState<Technician[]>([]);
@@ -418,8 +422,8 @@ export function LeadForm({ statuses, branches, onClose, onSaved, onJobCreated, i
       // Collect all missing required fields
       const missingFields: string[] = [];
 
-      if (!formData.branch) {
-        missingFields.push('Branch');
+      if (!branches.some(b => b._id === formData.branch)) {
+        missingFields.push('Branch (select an accessible branch)');
       }
 
       if (customerSelection === 'customer' && !formData.customer) {
@@ -814,7 +818,7 @@ export function LeadForm({ statuses, branches, onClose, onSaved, onJobCreated, i
                     
                     const branchId = firstLinkedBranchId(selectedRepCode.branches);
                     if (branchId) {
-                      updates.branch = branchId;
+                      updates.branch = branches.some(b => b._id === branchId) ? branchId : '';
                     }
                     
                     setFormData({ ...formData, ...updates });
@@ -850,7 +854,7 @@ export function LeadForm({ statuses, branches, onClose, onSaved, onJobCreated, i
                 onChange={(e) => setFormData({ ...formData, branch: e.target.value })}
                 style={{ fontSize: '15px' }} className="w-full px-4 py-2.5 border border-gray-300 rounded-[8px] focus:ring-2 focus:ring-ars-primary focus:border-transparent"
               >
-                <option value="">Select Branch</option>
+                <option value="">{branches.length ? 'Select Branch' : 'No accessible branch — contact an administrator'}</option>
                 {(() => {
                   const selectedRepCode = repCodes.find(rc => rc._id === formData.repCode);
                   const linkedBranchIds = selectedRepCode?.branches?.map((b: any) => typeof b === 'object' ? b._id : b) || [];

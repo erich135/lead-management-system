@@ -2535,6 +2535,7 @@ export interface Permission {
  * Gets all users with pagination and search.
  */
 export async function getUsers(params?: {
+  activeOnly?: boolean;
   accessEditor?: boolean;
   page?: number;
   limit?: number;
@@ -2546,6 +2547,7 @@ export async function getUsers(params?: {
   if (params?.search) queryParams.append('search', params.search);
   
   if (params?.accessEditor) queryParams.set('accessEditor', '1');
+  if (params?.activeOnly) queryParams.set('activeOnly', '1');
   const query = queryParams.toString();
   return apiRequest(`/api/users${query ? `?${query}` : ''}`);
 }

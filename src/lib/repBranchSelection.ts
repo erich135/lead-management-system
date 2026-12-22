@@ -35,3 +35,16 @@ export function branchIdForSelectedRep(
   const rep = repCodes.find((item) => item._id === repId);
   return firstLinkedBranchId(rep?.branches);
 }
+
+// This limits creation choices only. The API checks current access again on save.
+export function jobCreationBranches<T extends { _id: string }>(
+  choices: T[],
+  user: { role: { name: string }; isSuperAdmin: boolean; branches?: { id: string }[] } | null | undefined,
+): T[] {
+  if (!user?.role?.name) return [];
+  const role = user.role.name.toLowerCase();
+  if (user.isSuperAdmin || role === 'manager') return choices;
+  const ids = new Set(user.branches?.map(branch => branch.id));
+  if (!ids.size) return role === 'rep' ? [] : choices;
+  return choices.filter(branch => ids.has(branch._id));
+}

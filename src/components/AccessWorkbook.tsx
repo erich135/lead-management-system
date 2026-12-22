@@ -7,7 +7,12 @@ import { holds } from '../lib/userAccess';
 type Rows=Awaited<ReturnType<typeof parseWorkbook>>;
 type Review=Awaited<ReturnType<typeof permissionWorkbook>>['preview'];
 const button='rounded-lg border border-sky-800 px-4 py-2 text-sm font-semibold text-sky-900 hover:bg-sky-50 disabled:opacity-50';
-export function AccessWorkbook({onSaved}:{onSaved:()=>void}) {
+// Restore the role import/export panel by switching this flag on.
+const showRoleWorkbook = false;
+export function AccessWorkbook(props:{onSaved:()=>void}) {
+  return showRoleWorkbook ? <RoleWorkbook {...props}/> : null;
+}
+function RoleWorkbook({onSaved}:{onSaved:()=>void}) {
   const {user}=useAuth();
   const input=useRef<HTMLInputElement>(null);
   const pending=useRef(false);

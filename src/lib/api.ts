@@ -7373,6 +7373,10 @@ export function saveNotificationRecipient(body: {
   });
 }
 
+export function exportUserPermissions() {
+  return apiRequest<{file:string}>('/api/users/access/user-workbook',{method:'GET',cache:'no-store'});
+}
+
 export function permissionWorkbook(body: {mode:'export'|'preview'|'apply';rows?:unknown[];reason?:string;confirmation?:unknown}) {
   return apiRequest<{file:string;roles:number;affected:number;applied:boolean;preview:Array<{id:string;role:string;key:string;label:string;from:string;to:string;before:string;after:string;changed:number;members:number;exceptions:number;note:string}>}>(
     '/api/users/access/role-workbook',{method:'POST',body:JSON.stringify(body),cache:'no-store'});

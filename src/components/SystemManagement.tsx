@@ -1,4 +1,5 @@
 import { fixedPolicy } from '../lib/permissionGrantEditor';
+import { exportUserPermissions } from '../lib/api';
 import { AccessWorkbook } from './AccessWorkbook';
 /**
  * System Management component for super admin.
@@ -132,6 +133,27 @@ import { ArchivedCustomerNotificationRecipients, NotificationRecipients } from '
 
 export function SystemManagement() {
   const { isSuperAdmin } = useAuth();
+  const [exportingAccess,setExportingAccess] = useState(false);
+  const [exportError,setExportError] = useState(false);
+  async function downloadAccess() {
+    setExportingAccess(true);
+    setExportError(false);
+    try {
+      const {file}=await exportUserPermissions();
+      if(!file) throw new Error("Missing workbook");
+      const bytes=Uint8Array.from(atob(file), c=>c.charCodeAt(0));
+      const url=URL.createObjectURL(new Blob([bytes],{type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'}));
+      const link=document.createElement('a');
+      link.href=url;
+      link.download='ARS_User_Permissions_Report.xlsx';
+      link.click();
+      window.setTimeout(()=>URL.revokeObjectURL(url),30000);
+    } catch {
+      setExportError(true);
+    } finally {
+      setExportingAccess(false);
+    }
+  }
   const [users, setUsers] = useState<User[]>([]);
   const [allUsers, setAllUsers] = useState<User[]>([]); // All users for dropdowns (not paginated)
   const [roles, setRoles] = useState<Role[]>([]);
@@ -1315,8 +1337,12 @@ alert((response as any).message || 'User invited successfully');
           <div className="flex flex-col gap-6 xl:flex-row">
             {/* Left Side - User List */}
             <div className={selectedUser ? "hidden" : "flex-1 bg-white rounded-xl border border-gray-200 p-6"}>
-              <div className="flex items-center justify-between mb-6">
-                <h3 className="text-xl font-bold text-ars-heading">Users</h3>
+              <div className="flex flex-wrap items-center justify-between gap-3 mb-6">
+                <h3 className="text-xl font-bold text-ars-heading mr-auto">Users</h3>
+                {isSuperAdmin && <button type="button" disabled={exportingAccess} onClick={downloadAccess}
+                  className="rounded-lg border border-sky-800 px-4 py-2 text-sm font-semibold text-sky-900 hover:bg-sky-50 disabled:opacity-50">
+                  {exportingAccess ? 'Exporting…' : 'Export user permissions (info only)'}
+                </button>}
                 <button
                   onClick={() => {
                     setShowInviteForm(true);
@@ -1341,6 +1367,7 @@ alert((response as any).message || 'User invited successfully');
                 </button>
               </div>
 
+              {exportError && <p role="alert" className="text-red-700 mb-3">Could not export user permissions. Please retry.</p>}
               <AccessWorkbook onSaved={() => {setSelectedGroupRole(null);void loadData();}} />
               {/* Search */}
               <div className="relative mb-6">

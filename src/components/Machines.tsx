@@ -1,3 +1,4 @@
+import { MasterData } from './MasterData';
 import { MachineReadingTimestamps } from './MachineReadingTimestamps';
 import { useState, useEffect, useRef, useCallback } from 'react';
 import {
@@ -124,7 +125,8 @@ export function Machines() {
   const [searchQuery, setSearchQuery] = useState('');
   const [customerFilter, setCustomerFilter] = useState('');
   const [showBulkQrPrint, setShowBulkQrPrint] = useState(false);
-  const [ownershipFilter, setOwnershipFilter] = useState<'ars_rental' | 'customer' | '' | 'archived'>('ars_rental');
+  const [master,setMaster]=useState<Machine|null>(null);
+  const [ownershipFilter, setOwnershipFilter] = useState<'ars_rental' | 'customer' | '' | 'archived' | 'review'>('ars_rental');
   const [customers, setCustomers] = useState<Customer[]>([]);
   const [machineTypes, setMachineTypes] = useState<MachineType[]>([]);
   const [pagination, setPagination] = useState({ page: 1, limit: 50, total: 0, pages: 0 });
@@ -317,7 +319,8 @@ export function Machines() {
       params.dbStatus = 'archived';
     } else {
       params.officeArchive = 'exclude';
-      if (ownershipFilter) params.ownershipType = ownershipFilter;
+      if (ownershipFilter === 'review') params.needsReview=true;
+      else if (ownershipFilter) params.ownershipType = ownershipFilter;
     }
     return params;
   }, [searchQuery, customerFilter, ownershipFilter]);
@@ -1245,6 +1248,8 @@ export function Machines() {
       <div className={activeTab === 'list' ? '' : 'hidden'}>
       {/* Filters Bar */}
       <div className="bg-white rounded-xl shadow-sm border border-slate-200 p-4 mb-6">
+        {master && isSuperAdmin && <MasterData m={master} customers={customers} close={()=>setMaster(null)} refresh={async()=>{setSelectedMachine(null);await loadMachines(1)}}/>}
+        {isSuperAdmin && <button type="button" aria-pressed={ownershipFilter==='review'} className="mb-2 px-3 py-2 text-amber-800 font-bold rounded-lg bg-amber-50" onClick={()=>{setOwnershipFilter('review');setSearchQuery('');setCustomerFilter('')}}>{ownershipFilter==='review'?'Showing machines needing review':'Needs review'}</button>}
         {/* Ownership Toggle */}
         <div className="flex items-center gap-1 p-1 bg-slate-100 rounded-lg w-fit mb-3">
           <button
@@ -1509,6 +1514,7 @@ export function Machines() {
                           <div className="flex items-center gap-2">
                             {!isEditing ? (
                               <>
+                               {isSuperAdmin && editable(machine) && <button type="button" className="rounded px-3 py-1.5 text-sm font-semibold text-sky-800 bg-sky-50" onClick={e=>{e.stopPropagation();setMaster(machine)}}>{machine.duplicateReview?'Master Data · Needs review':'Master Data'}</button>}
                                {editable(machine) && (
                               <button
                                 onClick={(e) => { e.stopPropagation(); handleEdit(machine); }}

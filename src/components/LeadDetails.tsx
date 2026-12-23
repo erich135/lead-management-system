@@ -1,6 +1,6 @@
 import { useState, useEffect, useRef } from 'react';
 import { useAuth } from '../contexts/AuthContext';
-import { getJob, updateJob, getMachinesByCustomer, createMachine, updateMachine, getTechnicians, getRepCodes, getCustomers, getActivities, getServiceDescriptions, getJobSources, getMachineTypes, uploadRSRDocument, getRSRDocuments, getRSRDocumentUrl, createJobNote, getJobNotes, uploadJobNoteAttachment, getJobNoteAttachmentUrl, openInspectionPrint, resolveCanonicalMachineSelections, type Job, type Status, type Branch, type Machine, type Technician, type RepCode, type Customer, type Activity, type ServiceDescription, type JobSource, type MachineType, type OverdueJob, type JobRSRDocument, type JobNote, type JobNoteAttachment } from '../lib/api';
+import { getJob, updateJob, getMachinesByCustomer, getTechnicians, getRepCodes, getCustomers, getActivities, getServiceDescriptions, getJobSources, uploadRSRDocument, getRSRDocuments, getRSRDocumentUrl, createJobNote, getJobNotes, uploadJobNoteAttachment, getJobNoteAttachmentUrl, openInspectionPrint, resolveCanonicalMachineSelections, type Job, type Status, type Branch, type Machine, type Technician, type RepCode, type Customer, type Activity, type ServiceDescription, type JobSource, type OverdueJob, type JobRSRDocument, type JobNote, type JobNoteAttachment } from '../lib/api';
 import { X, Edit, Save, Clock, User, FileText, Paperclip, Upload, Download, Plus, ChevronDown, ChevronUp, Eye } from 'lucide-react';
 import { OriginatingRfqPanel } from './OriginatingRfqPanel';
 import { HelpIcon } from './ui';
@@ -79,37 +79,6 @@ export function LeadDetails({ lead: initialLead, statuses, branches, adminCodes 
   const [error, setError] = useState<string | null>(null);
   const [machines, setMachines] = useState<Machine[]>([]);
   const [technicians, setTechnicians] = useState<Technician[]>([]);
-  const [showNewMachineForm, setShowNewMachineForm] = useState(false);
-  const [editingMachine, setEditingMachine] = useState<Machine | null>(null);
-  const showInlineMachineCreate = false;
-  const mayEditMachine = (m: Machine) => (isSuperAdmin ||
-    (hasPermission('machines.update') && user?.role?.name?.trim().toLowerCase() !== 'technician'))
-    && m.dbStatus === 'active' && m.isActive !== false && !m.officeArchivedAt && !m.isReadOnly
-    && m.mergeStatus !== 'merged' && m.redirectStatus !== 'redirected' && !m.canonicalMachineId;
-  const [newMachine, setNewMachine] = useState({
-    machineType: '',
-    make: '',
-    model: '',
-    serialNumber: '',
-    machineHours: '',
-    nextServiceHours: '',
-    lastServiceDate: '',
-    nextServiceDate: '',
-  });
-  const [machineTypes, setMachineTypes] = useState<MachineType[]>([]);
-
-  // Machine types that use date-based service tracking
-  const getServiceTypeForMachineType = (name: string): 'hours' | 'date' => {
-    if (machineTypes.length > 0) {
-      const found = machineTypes.find(mt => mt.name === name);
-      if (found) return found.serviceType;
-    }
-    // Fallback for when machine types haven't loaded yet
-    const dateBased = ['Dryer', 'Blower', 'Vacuum pump', 'Air Receiver'];
-    return dateBased.includes(name) ? 'date' : 'hours';
-  };
-  const isDateBasedMachine = getServiceTypeForMachineType(newMachine.machineType) === 'date';
-  const [creatingMachine, setCreatingMachine] = useState(false);
   const [repCodes, setRepCodes] = useState<RepCode[]>([]);
   const [customers, setCustomers] = useState<Customer[]>([]);
   const [serviceDescriptions, setServiceDescriptions] = useState<ServiceDescription[]>([]);
@@ -151,7 +120,6 @@ export function LeadDetails({ lead: initialLead, statuses, branches, adminCodes 
     loadCustomers();
     loadServiceDescriptions();
     loadJobSources();
-    loadMachineTypes();
     loadActivityHistory();
     loadRSRDocuments();
     loadNotes();
@@ -164,16 +132,19 @@ export function LeadDetails({ lead: initialLead, statuses, branches, adminCodes 
     }
   }, [isEditing]);
 
-  // Load machines when job has a customer or cash customer
+  // Ignore a late response after switching customers.
+  const customerId = typeof job.customer === 'string' ? job.customer : job.customer?._id;
+  const cashName = job.cashCustomer?.trim();
   useEffect(() => {
-    if (job.customer && typeof job.customer === 'object' && job.customer._id) {
-      loadMachines(job.customer._id);
-    } else if (job.cashCustomer && job.cashCustomer.trim()) {
-      loadMachinesForCashCustomer(job.cashCustomer.trim());
-    } else {
-      setMachines([]);
+    let current = true;
+    setMachines([]);
+    if (customerId || cashName) {
+      getMachinesByCustomer(customerId || undefined, customerId ? undefined : cashName)
+        .then(result => { if (current) setMachines(result.machines || []); })
+        .catch(() => { if (current) setError('Could not load machines. Reopen the job to try again.'); });
     }
-  }, [job.customer, job.cashCustomer]);
+    return () => { current = false; };
+  }, [customerId, cashName]);
 
   async function loadJobDetails() {
     try {
@@ -201,32 +172,6 @@ export function LeadDetails({ lead: initialLead, statuses, branches, adminCodes 
     } catch (err: any) {
       console.error('Error loading job details:', err);
       setError(err.message || 'Failed to load job details');
-    }
-  }
-
-  /**
-   * Loads machines for a regular customer.
-   */
-  async function loadMachines(customerId: string) {
-    try {
-      const response = await getMachinesByCustomer(customerId);
-      setMachines(response.machines || []);
-    } catch (err: any) {
-      console.error('Error loading machines:', err);
-      setMachines([]);
-    }
-  }
-
-  /**
-   * Loads machines for a cash customer.
-   */
-  async function loadMachinesForCashCustomer(cashCustomerName: string) {
-    try {
-      const response = await getMachinesByCustomer(undefined, cashCustomerName);
-      setMachines(response.machines || []);
-    } catch (err: any) {
-      console.error('Error loading machines for cash customer:', err);
-      setMachines([]);
     }
   }
 
@@ -284,15 +229,6 @@ export function LeadDetails({ lead: initialLead, statuses, branches, adminCodes 
     } catch (err) {
       console.error('Error loading job sources:', err);
       setJobSources([]);
-    }
-  }
-
-  async function loadMachineTypes() {
-    try {
-      const response = await getMachineTypes();
-      setMachineTypes(response.machineTypes || []);
-    } catch (err) {
-      console.error('Error loading machine types:', err);
     }
   }
 
@@ -642,144 +578,32 @@ export function LeadDetails({ lead: initialLead, statuses, branches, adminCodes 
       cashCustomer: undefined, // Clear cash customer when selecting regular customer
       machines: [] // Reset machines when customer changes
     });
-    
-    // Load machines for this customer
-    try {
-      const machinesData = await getMachinesByCustomer(selectedCustomer._id);
-      setMachines(machinesData.machines || []);
-    } catch (err) {
-      console.error('Error loading machines:', err);
-      setMachines([]);
-    }
+    setMachines([]);
   }
 
-  /**
-   * Handles creating a new machine for either a regular customer or cash customer.
-   */
-  async function handleCreateMachine() {
-    if (editingMachine ? !mayEditMachine(editingMachine) : !showInlineMachineCreate) return;
-    const hasCustomer = job.customer && typeof job.customer === 'object' && job.customer._id;
-    const hasCashCustomer = job.cashCustomer && job.cashCustomer.trim();
+  function matchesJobCustomer(candidate: Machine) {
+    const owner = typeof candidate.customer === 'string' ? candidate.customer : candidate.customer?._id;
+    if (customerId) return owner === customerId;
+    return !owner && !!cashName && candidate.cashCustomer?.trim() === cashName;
+  }
 
-    if (!hasCustomer && !hasCashCustomer) {
-      setError('Customer or cash customer is required to create a machine');
-      return;
-    }
+  const availableMachines = machines.filter(candidate =>
+    matchesJobCustomer(candidate) &&
+    isCanonicalMachineSelectable(candidate) &&
+    !(job.machines || []).some(m => (typeof m === 'string' ? m : m._id) === candidate._id)
+  );
 
-    if (!newMachine.make.trim() || !newMachine.model.trim() || !newMachine.serialNumber.trim()) {
-      setError('Make, Model, and Serial Number are required');
-      return;
-    }
-
-    setCreatingMachine(true);
-    setError('');
-    try {
-      // Determine service type based on machine type
-      const serviceType = getServiceTypeForMachineType(newMachine.machineType);
-
-      if (editingMachine) {
-        // Update existing machine
-        const updatedData: any = {
-          expectedMachineVersion: (editingMachine as Machine & { __v?: number }).__v ?? 0,
-          expectedUpdatedAt: editingMachine.updatedAt ?? null,
-          make: newMachine.make.trim(),
-          model: newMachine.model.trim(),
-          serialNumber: newMachine.serialNumber.trim(),
-          serviceType,
-        };
-        
-        if (serviceType === 'hours') {
-          updatedData.machineHours = parseFloat(newMachine.machineHours) || 0;
-          updatedData.nextServiceHours = parseFloat(newMachine.nextServiceHours) || 0;
-        } else {
-          updatedData.lastServiceDate = newMachine.lastServiceDate || undefined;
-          updatedData.nextServiceDate = newMachine.nextServiceDate || undefined;
-        }
-        
-        const response = await updateMachine(editingMachine._id, updatedData);
-        
-        // Update machine in list
-        const updatedMachines = machines.map(m => 
-          m._id === editingMachine._id ? response.machine : m
-        );
-        setMachines(updatedMachines);
-        
-        // Update machine in job's machines array if it's there
-        const currentMachines = Array.isArray(job.machines) ? job.machines : [];
-        const updatedJobMachines = currentMachines.map(m => {
-          if (typeof m === 'object' && m !== null && m._id === editingMachine._id) {
-            return response.machine;
-          }
-          return m;
-        });
-        setJob({ ...job, machines: updatedJobMachines });
-        
-        setEditingMachine(null);
-      } else {
-        // Create new machine
-        const machineData: any = {
-          make: newMachine.make.trim(),
-          model: newMachine.model.trim(),
-          serialNumber: newMachine.serialNumber.trim(),
-          serviceType,
-        };
-        
-        if (serviceType === 'hours') {
-          machineData.machineHours = parseFloat(newMachine.machineHours) || 0;
-          machineData.nextServiceHours = parseFloat(newMachine.nextServiceHours) || 0;
-        } else {
-          machineData.lastServiceDate = newMachine.lastServiceDate || undefined;
-          machineData.nextServiceDate = newMachine.nextServiceDate || undefined;
-        }
-
-        if (hasCustomer && job.customer && typeof job.customer === 'object') {
-          machineData.customer = job.customer._id;
-        } else if (hasCashCustomer && job.cashCustomer) {
-          machineData.cashCustomer = job.cashCustomer.trim();
-        }
-
-        const response = await createMachine(machineData);
-
-        // Add new machine to list and add it to job's machines array
-        const updatedMachines = [...machines, response.machine];
-        setMachines(updatedMachines);
-        const currentMachines = Array.isArray(job.machines) ? job.machines : [];
-        const machineIds = currentMachines.map(m => typeof m === 'object' && m !== null ? m._id : m).filter(Boolean);
-        setJob({ ...job, machines: [...machineIds, response.machine._id] });
-      }
-      
-      setNewMachine({
-        machineType: '',
-        make: '',
-        model: '',
-        serialNumber: '',
-        machineHours: '',
-        nextServiceHours: '',
-        lastServiceDate: '',
-        nextServiceDate: '',
-      });
-      setShowNewMachineForm(false);
-    } catch (err: any) {
-      console.error('Machine creation error:', err);
-      console.error('Error message:', err.message);
-      const errorMsg = err.message || 'Failed to create machine';
-      
-      // Check if it's a duplicate machine error
-      if (errorMsg.toLowerCase().includes('duplicate') || errorMsg.toLowerCase().includes('already exists')) {
-        const serialNum = newMachine.serialNumber.trim();
-        setError(`❌ Duplicate Machine\n\nA machine with serial number "${serialNum}" already exists in the system.\n\nPlease check the serial number and try again, or select the existing machine from the list above.`);
-      }
-      // Check for validation errors
-      else if (errorMsg.toLowerCase().includes('required') || errorMsg.toLowerCase().includes('invalid')) {
-        setError(`❌ Invalid Machine Data\n\n${errorMsg}\n\nPlease check all machine fields and try again.`);
-      }
-      // Generic error
-      else {
-        setError(`❌ Error Creating Machine\n\n${errorMsg}`);
-      }
-    } finally {
-      setCreatingMachine(false);
-    }
+  function replaceLink(index: number, from: Machine, nextId: string) {
+    const next = availableMachines.find(m => m._id === nextId);
+    if (!next || !job.machines) return;
+    const label = (m: Machine) => [m.make, m.model, m.serialNumber, m.assetNumber].filter(Boolean).join(' ');
+    const message = [
+      'Replace ' + label(from) + ' with ' + label(next) + ' on job ' + job.jobNumber + '?',
+      'Only this job will change when you save. Both machine records, readings and other jobs stay unchanged.',
+      'Existing reports will not be reassigned. Check any reports before saving.',
+    ].join('\n\n');
+    if (!window.confirm(message)) return;
+    setJob({ ...job, machines: job.machines.map((m, n) => n === index ? next : m) });
   }
 
   /**
@@ -2077,7 +1901,7 @@ export function LeadDetails({ lead: initialLead, statuses, branches, adminCodes 
                                 onClick={() => setJob({ ...job, machines: (job.machines || []).filter((entry) => (typeof entry === 'string' ? entry : entry._id) !== originalMachineId) })}
                                 className="px-2 py-1 text-red-600 hover:bg-red-50 rounded transition-colors font-bold text-[14px] uppercase"
                               >
-                                REMOVE
+                                Unlink from job
                               </button>
                             </div>
                           );
@@ -2093,7 +1917,7 @@ export function LeadDetails({ lead: initialLead, statuses, branches, adminCodes 
                           : `Hours: ${machine.machineHours?.toLocaleString() || 0} • Next: ${machine.nextServiceHours?.toLocaleString() || 0}`;
                         
                         return (
-                          <div key={machine._id || index} className="p-3 bg-gray-50 rounded-lg border border-gray-200 flex items-center justify-between">
+                          <div key={machine._id || index} className="p-3 bg-gray-50 rounded-lg border border-gray-200 flex flex-wrap gap-2 items-center justify-between">
                             <div className="flex-1 min-w-0">
                               <div className="font-semibold text-ars-heading flex items-center gap-2">
                                 {machine.make} {machine.model}
@@ -2105,41 +1929,21 @@ export function LeadDetails({ lead: initialLead, statuses, branches, adminCodes 
                                 Serial: {machine.serialNumber} • {serviceInfo}
                               </div>
                             </div>
-                            <div className="flex items-center gap-2 flex-shrink-0">
-                              {mayEditMachine(machine) && <button
-                                type="button"
-                                onClick={() => {
-                                  // Auto-detect machine type from Make field
-                                  const machineTypeFromMake = (machine.make || '').toLowerCase();
-                                  let machineType = '';
-                                  if (machineTypeFromMake.includes('generator')) machineType = 'Generator';
-                                  else if (machineTypeFromMake.includes('genset')) machineType = 'Genset';
-                                  else if (machineTypeFromMake.includes('dryer')) machineType = 'Dryer';
-                                  else if (machineTypeFromMake.includes('blower')) machineType = 'Blower';
-                                  else if (machineTypeFromMake.includes('vacuum')) machineType = 'Vacuum pump';
-                                  else if (machineTypeFromMake.includes('air receiver')) machineType = 'Air Receiver';
-                                  else if (machineTypeFromMake.includes('compressor') && machineTypeFromMake.includes('oil free')) machineType = 'Compressor oil free';
-                                  else if (machineTypeFromMake.includes('compressor') && machineTypeFromMake.includes('oil injection')) machineType = 'Compressor oil injection';
-                                  else if (machineTypeFromMake.includes('diesel') && machineTypeFromMake.includes('compressor')) machineType = 'Diesel reciprocating compressor';
-                                  else if (machine.serviceType === 'date') machineType = 'Dryer'; // Default date-based
-                                  
-                                  setEditingMachine(machine);
-                                  setNewMachine({
-                                    machineType,
-                                    make: machine.make || '',
-                                    model: machine.model || '',
-                                    serialNumber: machine.serialNumber || '',
-                                    machineHours: String(machine.machineHours || 0),
-                                    nextServiceHours: String(machine.nextServiceHours || 0),
-                                    lastServiceDate: machine.lastServiceDate ? new Date(machine.lastServiceDate).toISOString().split('T')[0] : '',
-                                    nextServiceDate: machine.nextServiceDate ? new Date(machine.nextServiceDate).toISOString().split('T')[0] : '',
-                                  });
-                                  setShowNewMachineForm(true);
-                                }}
-                                className="px-2 py-1 text-ars-primary hover:bg-blue-50 rounded transition-colors font-bold text-[14px] uppercase"
+                            <div className="flex flex-wrap items-center gap-2">
+                              <select
+                                aria-label={'Replace machine ' + machine.serialNumber}
+                                className="max-w-[12rem] rounded border border-gray-300 p-2 text-sm text-ars-primary"
+                                value=""
+                                disabled={loading || !availableMachines.length}
+                                onChange={e => replaceLink(index, machine, e.target.value)}
                               >
-                                EDIT
-                              </button>}
+                                <option value="" disabled>{availableMachines.length ? 'Replace machine' : 'No other machines'}</option>
+                                {availableMachines.map(m => (
+                                  <option key={m._id} value={m._id}>
+                                    {m.make} {m.model} - {m.serialNumber} {m.assetNumber}
+                                  </option>
+                                ))}
+                              </select>
                               <button
                                 type="button"
                                 onClick={() => {
@@ -2152,7 +1956,7 @@ export function LeadDetails({ lead: initialLead, statuses, branches, adminCodes 
                                 }}
                                 className="px-2 py-1 text-red-600 hover:bg-red-50 rounded transition-colors font-bold text-[14px] uppercase"
                               >
-                                REMOVE
+                                Unlink from job
                               </button>
                             </div>
                           </div>
@@ -2179,168 +1983,18 @@ export function LeadDetails({ lead: initialLead, statuses, branches, adminCodes 
                       className="flex-1 px-4 py-3 border border-gray-300 rounded-[8px] focus:ring-2 focus:ring-ars-primary focus:border-transparent bg-white"
                     >
                       <option value="">Select Machine to Add</option>
-                      {machines
-                        .filter(m => {
-                          if (!isCanonicalMachineSelectable(m)) return false;
-                          const currentMachines = Array.isArray(job.machines) ? job.machines : [];
-                          const machineIds = currentMachines.map(m => typeof m === 'object' && m !== null ? m._id : m).filter(Boolean);
-                          return !machineIds.includes(m._id);
-                        })
-                        .map((machine) => (
+                      {availableMachines.map((machine) => (
                           <option key={machine._id} value={machine._id}>
                             {machine.make} {machine.model} - {machine.serialNumber} ({machine.machineHours} hrs)
                           </option>
                         ))}
                     </select>
-                    {showInlineMachineCreate ? (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setEditingMachine(null);
-                          setNewMachine({
-                            machineType: '',
-                            make: '',
-                            model: '',
-                            serialNumber: '',
-                            machineHours: '',
-                            nextServiceHours: '',
-                            lastServiceDate: '',
-                            nextServiceDate: '',
-                          });
-                          setShowNewMachineForm(!showNewMachineForm);
-                        }}
-                        className="px-4 py-3 bg-ars-primary text-white rounded-[8px] hover:bg-ars-primary/90 transition-colors whitespace-nowrap flex-shrink-0 font-bold text-[14px] uppercase"
-                      >
-                        {showNewMachineForm ? 'CANCEL' : '+ NEW'}
-                      </button>
-                    ) : (
-                      <p className="text-sm text-ars-body" role="note">
-                        New machines must be created from the Machines tab first. After creating the machine, return here and link it to the job.
-                      </p>
-                    )}
+                    <p className="text-sm text-ars-body" role="note">
+                      Save applies these links to this job only. Unlinking keeps the machine and its history.
+                      Use the Machines tab to create or edit a machine.
+                    </p>
                   </div>
                   
-                  {/* New Machine Form */}
-                  {showNewMachineForm && (showInlineMachineCreate || (editingMachine && mayEditMachine(editingMachine))) && (
-                    <div className="p-4 bg-gray-50 rounded-[8px] border border-gray-200 space-y-3">
-                      <h4 className="font-semibold text-ars-heading">{editingMachine ? 'Edit Machine' : 'Add New Machine'}</h4>
-                      <div className="grid grid-cols-2 gap-3">
-                        <div>
-                          <label className="block text-[14px] font-semibold text-slate-900 mb-1">Machine Type *</label>
-                          <select
-                            value={newMachine.machineType}
-                            onChange={e => setNewMachine({ ...newMachine, machineType: e.target.value })}
-                            className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-ars-primary focus:border-transparent"
-                          >
-                            <option value="">Select type</option>
-                            {machineTypes.length > 0
-                              ? machineTypes.map(mt => (
-                                  <option key={mt._id} value={mt.name}>{mt.name}</option>
-                                ))
-                              : (
-                                <>
-                                  <option value="Generator">Generator</option>
-                                  <option value="Genset">Genset</option>
-                                  <option value="Compressor oil free">Compressor oil free</option>
-                                  <option value="Compressor oil injection">Compressor oil injection</option>
-                                  <option value="Diesel reciprocating compressor">Diesel reciprocating compressor</option>
-                                  <option value="Dryer">Dryer</option>
-                                  <option value="Blower">Blower</option>
-                                  <option value="Vacuum pump">Vacuum pump</option>
-                                  <option value="Air Receiver">Air Receiver</option>
-                                </>
-                              )
-                            }
-                          </select>
-                        </div>
-                        <div>
-                          <label className="block text-[14px] font-semibold text-slate-900 mb-1">Make *</label>
-                          <input
-                            type="text"
-                            value={newMachine.make}
-                            onChange={(e) => setNewMachine({ ...newMachine, make: e.target.value })}
-                            className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-ars-primary focus:border-transparent"
-                            placeholder="e.g., Caterpillar"
-                          />
-                        </div>
-                        <div>
-                          <label className="block text-[14px] font-semibold text-slate-900 mb-1">Model *</label>
-                          <input
-                            type="text"
-                            value={newMachine.model}
-                            onChange={(e) => setNewMachine({ ...newMachine, model: e.target.value })}
-                            className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-ars-primary focus:border-transparent"
-                            placeholder="e.g., CAT 320"
-                          />
-                        </div>
-                        <div>
-                          <label className="block text-[14px] font-semibold text-slate-900 mb-1">Serial Number *</label>
-                          <input
-                            type="text"
-                            value={newMachine.serialNumber}
-                            onChange={(e) => setNewMachine({ ...newMachine, serialNumber: e.target.value })}
-                            className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-ars-primary focus:border-transparent"
-                            placeholder="Serial number"
-                          />
-                        </div>
-                        
-                        {/* Show hours fields for hours-based machines, date fields for date-based machines */}
-                        {!isDateBasedMachine ? (
-                          <>
-                            <div>
-                              <label className="block text-[14px] font-semibold text-slate-900 mb-1">Machine Hours</label>
-                              <input
-                                type="number"
-                                value={newMachine.machineHours}
-                                onChange={(e) => setNewMachine({ ...newMachine, machineHours: e.target.value })}
-                                className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-ars-primary focus:border-transparent"
-                                placeholder="0"
-                                min="0"
-                              />
-                            </div>
-                            <div>
-                              <label className="block text-[14px] font-semibold text-slate-900 mb-1">Next Service Hours</label>
-                              <input
-                                type="number"
-                                value={newMachine.nextServiceHours}
-                                onChange={(e) => setNewMachine({ ...newMachine, nextServiceHours: e.target.value })}
-                                className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-ars-primary focus:border-transparent"
-                                placeholder="0"
-                                min="0"
-                              />
-                            </div>
-                          </>
-                        ) : (
-                          <>
-                            <div>
-                              <label className="block text-[14px] font-semibold text-slate-900 mb-1">Last Service Date</label>
-                              <SmartDateInput
-                                value={newMachine.lastServiceDate}
-                                onChange={(e) => setNewMachine({ ...newMachine, lastServiceDate: e.target.value })}
-                                className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-ars-primary focus:border-transparent"
-                              />
-                            </div>
-                            <div>
-                              <label className="block text-[14px] font-semibold text-slate-900 mb-1">Next Service Date</label>
-                              <SmartDateInput
-                                value={newMachine.nextServiceDate}
-                                onChange={(e) => setNewMachine({ ...newMachine, nextServiceDate: e.target.value })}
-                                className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-ars-primary focus:border-transparent"
-                              />
-                            </div>
-                          </>
-                        )}
-                      </div>
-                      <button
-                        type="button"
-                        onClick={handleCreateMachine}
-                        disabled={creatingMachine}
-                        className="w-full px-4 py-2 bg-ars-primary text-white rounded-lg hover:bg-ars-primary/90 transition-colors disabled:opacity-50 font-bold text-[14px] uppercase"
-                      >
-                        {creatingMachine ? (editingMachine ? 'UPDATING...' : 'CREATING...') : (editingMachine ? 'UPDATE MACHINE' : 'CREATE MACHINE')}
-                      </button>
-                    </div>
-                  )}
                 </div>
               ) : (
                 <div className="space-y-2">

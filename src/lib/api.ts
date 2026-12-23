@@ -1051,6 +1051,8 @@ export interface MachineRSR {
 }
 
 export interface Machine {
+  __v?: number;
+  duplicateReview?: string;
   _id: string;
   make: string;
   model: string;
@@ -2085,6 +2087,7 @@ export async function deleteAdminCode(id: string): Promise<void> {
  * Gets all machines with optional filtering.
  */
 export async function getMachines(params?: {
+  needsReview?: boolean;
   customerId?: string;
   search?: string;
   page?: number;
@@ -2096,6 +2099,7 @@ export async function getMachines(params?: {
   officeArchive?: 'exclude';
 }): Promise<{ machines: Machine[]; pagination: any }> {
   const queryParams = new URLSearchParams();
+  if (params?.needsReview) queryParams.append('needsReview','1');
   if (params?.customerId) queryParams.append('customerId', params.customerId);
   if (params?.search) queryParams.append('search', params.search);
   if (params?.page) queryParams.append('page', params.page.toString());
@@ -7382,4 +7386,8 @@ export function exportUserPermissions() {
 export function permissionWorkbook(body: {mode:'export'|'preview'|'apply';rows?:unknown[];reason?:string;confirmation?:unknown}) {
   return apiRequest<{file:string;roles:number;affected:number;applied:boolean;preview:Array<{id:string;role:string;key:string;label:string;from:string;to:string;before:string;after:string;changed:number;members:number;exceptions:number;note:string}>}>(
     '/api/users/access/role-workbook',{method:'POST',body:JSON.stringify(body),cache:'no-store'});
+}
+
+export async function saveMasterEdit(id:string, body:Record<string,unknown>) {
+  return apiRequest('/api/machines/'+id+'/master-data',{method:'POST',body:JSON.stringify(body)});
 }

@@ -8,6 +8,7 @@ export interface PartsReadyQueueAssignment {
 }
 
 export interface PartsReadyQueueJob {
+  status?: unknown;
   _id?: string;
   jobNumber?: string;
   createdAt?: string | Date;
@@ -24,7 +25,7 @@ export interface PartsReadyQueueItem {
   assignments?: PartsReadyQueueAssignment[];
 }
 
-export type PartsReadySortField = "jobNumber" | "customer" | "dateAdded";
+export type PartsReadySortField = "jobNumber" | "customer" | "dateAdded" | "allocatedAt" | "jobStatus" | "technicians";
 export type PartsReadySortDirection = "asc" | "desc";
 export type PartsReadyStatusFilter = "all" | "unassigned" | "assigned" | "started" | "submitted";
 export type PartsReadyQueueTab = "outstanding" | "submitted";
@@ -179,11 +180,23 @@ export function filterAndSortPartsReady<T extends PartsReadyQueueItem>(
     );
   });
 
+  const latest = (item:T) => Math.max(0,...assignmentsOf(item).map(a=>Date.parse(a.assignedAt || '') || 0));
   const direction = filters.sortDirection === "asc" ? 1 : -1;
   return [...matched].sort((left, right) => {
     let result = 0;
     if (filters.sortField === "jobNumber") {
       result = compareJobNumbers(left.job.jobNumber || "", right.job.jobNumber || "");
+    } else if (filters.sortField === 'jobStatus') {
+      const label=(item:T)=>(item.job.status as {name?:string}|undefined)?.name||'';
+      result=label(left).localeCompare(label(right));
+    } else if (filters.sortField === 'technicians') {
+      const names=(item:T)=>assignmentsOf(item).map(a=>a.technician?.name).filter(Boolean).join(', ') ||
+        item.job.bookings?.map(b=>b.technicianName).filter(Boolean).join(', ')||'';
+      result=names(left).localeCompare(names(right));
+    } else if (filters.sortField === "allocatedAt") {
+      const a=latest(left), b=latest(right);
+      if (!!a !== !!b) return a ? -1 : 1;
+      result=a-b;
     } else if (filters.sortField === "customer") {
       result = partsReadyCustomerName(left.job).localeCompare(partsReadyCustomerName(right.job));
     } else {

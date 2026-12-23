@@ -4465,7 +4465,14 @@ export async function createBlankJobCardTemplate(data: {
 }
 
 /** Parts Ready job row: job + optional assignment + optional submission. */
+export async function withdrawJobCardAssignment(id:string, body:{
+  reason:string; jobId:string; expectedStatus:string; technicianId:string; templateId:string;
+}) {
+  return apiRequest('/api/job-card-assignments/'+id+'/unassign',{method:'POST',body:JSON.stringify(body)});
+}
+
 export interface PartsReadyAssignment {
+  hasReceipt?:boolean;
   completionState?: 'pending_photos' | 'completed';
   _id: string;
   template: { _id: string; name: string };
@@ -4504,7 +4511,7 @@ export async function getPartsReadyJobs(): Promise<{
   statusId: string | null;
 }> {
   return apiRequest<{ items: PartsReadyItem[]; statusId: string | null }>(
-    '/api/job-card-assignments/parts-ready'
+    '/api/job-card-assignments/parts-ready?queue=allocations'
   );
 }
 

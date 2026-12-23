@@ -10,7 +10,7 @@ import {
   FileCheck,
 } from 'lucide-react';
 import {
-  getPartsReadyJobs,
+  getPartsReadyJobs, withdrawJobCardAssignment, type PartsReadyAssignment,
   getJobCardTemplates,
   getTechnicians,
   getBranches,
@@ -52,7 +52,7 @@ function formatDate(d: string | undefined): string {
 
 /**
  * Parts Ready – Job Cards queue.
- * Shows all jobs with status "Parts Ready". Admins can assign one or more job card
+ * Shows jobs awaiting allocation and outstanding work. Admins can assign one or more job card
  * templates per job (including the same template again), notify technicians, and
  * track start/submit status per assignment.
  */
@@ -70,7 +70,7 @@ export function PartsReadyJobCards() {
   const [notifyingId, setNotifyingId] = useState<string | null>(null);
   const [branches, setBranches] = useState<Branch[]>([]);
   const [filters, setFilters] = useState<PartsReadyFilters>(EMPTY_PARTS_READY_FILTERS);
-  const [queueTab, setQueueTab] = useState<PartsReadyQueueTab>(DEFAULT_PARTS_READY_TAB);
+  const [queueTab, setQueueTab] = useState<PartsReadyQueueTab|'awaiting'>(DEFAULT_PARTS_READY_TAB);
   const [retiredTemplate, setRetiredTemplate] = useState(false);
   const [refreshingTemplates, setRefreshingTemplates] = useState(false);
   const [retirementError, setRetirementError] = useState<string | null>(null);
@@ -212,18 +212,38 @@ export function PartsReadyJobCards() {
     filters.sortField !== 'dateAdded' ||
     filters.sortDirection !== 'desc';
 
-  const tableRows = selectPartsReadyRows(visibleItems, queueTab).map(({ item, assignment }, index) => {
-    const job = item.job as { _id?: string; id?: string };
-    const jobId = String(job._id ?? job.id ?? '');
-    return {
-      item,
-      jobId,
-      assignment,
-      rowKey: assignment?._id ? `${jobId}-${assignment._id}` : `${jobId}-unassigned-${index}`,
-    };
-  });
-  const jobsOnTab = new Set(tableRows.map((row) => row.jobId)).size;
 
+  const [expanded,setExpanded]=useState('');
+  const [busy,setBusy]=useState(false);
+  const [limit,setLimit]=useState(25);
+  useEffect(()=>{setLimit(25);setExpanded('')},[filters,queueTab]);
+  const groups=filterAndSortPartsReady(visibleItems.flatMap(item=>{
+    const rows=selectPartsReadyRows([item],queueTab==='awaiting'?'outstanding':queueTab)
+      .filter(({assignment})=> (queueTab==='awaiting') === !assignment)
+      .filter(({assignment})=>filterAndSortPartsReady([{...item,assignment,assignments:assignment?[assignment]:[]}],filters).length);
+    if(!rows.length)return [];
+    return [{...item,assignment:rows[0].assignment,assignments:rows.flatMap(r=>r.assignment?[r.assignment]:[])}];
+  }),filters);
+  const jobsOnTab=groups.length;
+  const heading=(field:PartsReadySortField,label:string)=>{
+    const active=filters.sortField===field, asc=filters.sortDirection==='asc';
+    return <th className="p-3" aria-sort={active?(asc?'ascending':'descending'):'none'}>
+      <button onClick={()=>setFilters({...filters,sortField:field,sortDirection:active&&asc?'desc':'asc'})}>
+        {label} {active?(asc?'↑':'↓'):'↕'}
+      </button></th>
+  };
+  const withdraw=async(job:any,a:PartsReadyAssignment)=>{
+    const reason=window.prompt('Unassign '+a.template.name+' from '+(a.technician?.name||'this job')+' on '+job.jobNumber+'?\nAllocated '+new Date(a.assignedAt).toLocaleString()+
+      '\nThis form leaves the active list on the next sync. Other forms and bookings stay as they are. Check with the technician for offline work first.\nReason for removing this form');
+    if(!reason?.trim())return;
+    if(a.status==='started'&&!window.confirm('This form is in progress. Has the technician confirmed it can be removed?'))return;
+    setBusy(true);
+    try{
+      await withdrawJobCardAssignment(a._id,{reason,expectedStatus:a.status,jobId:String(job._id||job.id),templateId:a.template._id,technicianId:a.technician?._id||''});
+      await load();
+    }catch(e){setError(e instanceof Error?e.message:'Refresh to check whether this form was unassigned.')}
+    finally{setBusy(false)}
+  };
   if (loading) {
     return (
       <div className="p-6 flex items-center justify-center min-h-[200px]">
@@ -241,9 +261,7 @@ export function PartsReadyJobCards() {
             Parts Ready – Job Cards
           </h1>
           <p className="text-gray-600 mt-1">
-            Jobs with status &quot;Parts Ready&quot;. You can assign more than one form per job
-            (including the same template again). Mark when the technician was notified (no in-app
-            or email notifications are sent).
+            Assign forms when parts are ready. Outstanding forms stay until submitted, unassigned, invoiced or cancelled. Record notified sends no message.
           </p>
         </div>
         <button
@@ -288,10 +306,11 @@ export function PartsReadyJobCards() {
         </select>
         <select
           value={filters.status}
-          onChange={(event) => setFilters((current) => ({
-            ...current,
-            status: event.target.value as PartsReadyFilters['status'],
-          }))}
+          onChange={event=>{
+            const status=event.target.value as PartsReadyFilters['status'];
+            if(status!=='all')setQueueTab(status==='submitted'?'submitted':status==='unassigned'?'awaiting':'outstanding');
+            setFilters(current=>({...current,status}));
+          }}
           className="h-9 rounded-lg border border-gray-300 px-2 text-sm"
           aria-label="Form status"
         >
@@ -310,9 +329,11 @@ export function PartsReadyJobCards() {
           className="h-9 rounded-lg border border-gray-300 px-2 text-sm"
           aria-label="Sort by"
         >
-          <option value="dateAdded">Date added</option>
+          <option value="allocatedAt">Allocation date</option><option value="dateAdded">Date added</option>
           <option value="jobNumber">Job number</option>
           <option value="customer">Customer</option>
+          <option value="jobStatus">Job status</option>
+          <option value="technicians">Technician(s)</option>
         </select>
         <button
           type="button"
@@ -339,7 +360,7 @@ export function PartsReadyJobCards() {
 
       <div className="mb-4 flex gap-2 border-b border-gray-200" role="tablist" aria-label="Parts Ready job cards">
         {([
-          ['outstanding', 'Outstanding'],
+          ['outstanding', 'Outstanding'], ['awaiting','Awaiting allocation'],
           ['submitted', 'Submitted'],
         ] as const).map(([tab, label]) => (
           <button
@@ -347,7 +368,10 @@ export function PartsReadyJobCards() {
             type="button"
             role="tab"
             aria-selected={queueTab === tab}
-            onClick={() => setQueueTab(tab)}
+            onClick={() => {
+              setQueueTab(tab);
+              setFilters(f=>({...f,status:'all'}));
+            }}
             className={`border-b-2 px-4 py-2 text-sm font-medium ${
               queueTab === tab
                 ? 'border-amber-500 text-amber-800'
@@ -365,113 +389,43 @@ export function PartsReadyJobCards() {
         </div>
       )}
 
-      {visibleItems.length === 0 || tableRows.length === 0 ? (
-        <div className="rounded-xl border border-gray-200 bg-gray-50 p-12 text-center text-gray-600">
-          <ClipboardList className="w-12 h-12 mx-auto mb-3 text-gray-400" />
-          <p>
-            {items.length === 0
-              ? 'No jobs with status "Parts Ready" right now.'
-              : tableRows.length === 0 && visibleItems.length > 0
-                ? queueTab === 'outstanding'
-                  ? 'No outstanding job cards on this tab.'
-                  : 'No submitted job cards on this tab.'
-                : 'No Parts Ready jobs match these filters.'}
-          </p>
-          <p className="text-sm mt-1">
-            {items.length === 0
-              ? 'When jobs move to Parts Ready, they will appear here.'
-              : tableRows.length === 0 && visibleItems.length > 0
-                ? 'The other tab still has the remaining rows for these jobs.'
-                : 'Clear the filters to see the full list.'}
-          </p>
-        </div>
-      ) : (
-        <div className="rounded-xl border border-gray-200 bg-white overflow-hidden">
-          <div className="overflow-x-auto">
-            <table className="w-full text-sm">
-              <thead>
-                <tr className="bg-gray-50 border-b border-gray-200">
-                  <th className="text-left py-3 px-4 font-semibold text-gray-700">Job #</th>
-                  <th className="text-left py-3 px-4 font-semibold text-gray-700">Customer</th>
-                  <th className="text-left py-3 px-4 font-semibold text-gray-700">Technician(s)</th>
-                  <th className="text-left py-3 px-4 font-semibold text-gray-700">Template</th>
-                  <th className="text-left py-3 px-4 font-semibold text-gray-700">Status</th>
-                  <th className="text-left py-3 px-4 font-semibold text-gray-700">Notified</th>
-                  <th className="text-left py-3 px-4 font-semibold text-gray-700">Submitted</th>
-                  {canManage && (
-                    <th className="text-left py-3 px-4 font-semibold text-gray-700">Actions</th>
-                  )}
-                </tr>
-              </thead>
-              <tbody>
-                {tableRows.map(({ item, jobId, assignment, rowKey }) => {
-                  const job = item.job as any;
-                  const submission = assignment?.submission ?? null;
-                  const templateName =
-                    assignment?.template?.name ?? (assignment?.template as { name?: string } | undefined)?.name ?? '—';
-                  const assignedTech = assignment?.technician?.name;
-                  return (
-                    <tr
-                      key={rowKey}
-                      className="border-b border-gray-100 hover:bg-gray-50/50"
-                    >
-                      <td className="py-3 px-4">
-                        <button
-                          type="button"
-                          onClick={() => navigate(`/jobs?job=${jobId}`)}
-                          className="text-amber-600 hover:underline font-medium"
-                        >
-                          {job.jobNumber || jobId}
-                        </button>
-                      </td>
-                      <td className="py-3 px-4 text-gray-700">{customerName(item.job)}</td>
-                      <td className="py-3 px-4 text-gray-600">
-                        {assignedTech || technicianNames(item.job)}
-                      </td>
-                      <td className="py-3 px-4">{templateName}</td>
-                      <td className="py-3 px-4">
-                        <span
-                          className={
-                            assignment?.completionState === 'pending_photos'
-                              ? 'text-amber-700 font-medium'
-                              : submission
-                              ? 'text-green-700 font-medium'
-                              : assignment?.status === 'started'
-                                ? 'text-amber-700'
-                                : 'text-gray-600'
-                          }
-                        >
-                          {assignmentStatusLabel(assignment)}
-                        </span>
-                      </td>
-                      <td className="py-3 px-4">
-                        {assignment?.notifiedAt ? formatDate(assignment.notifiedAt) : '—'}
-                      </td>
-                      <td className="py-3 px-4">
-                        {submission ? (
-                            <span className={assignment?.completionState === 'pending_photos' ? 'text-amber-700' : 'text-green-700'}>
-                            {formatDate(submission.submittedAt)}
-                            {submission.reportNumber && (
-                              <span className="text-gray-500 ml-1">#{submission.reportNumber}</span>
-                            )}
-                          </span>
-                        ) : (
-                          '—'
-                        )}
-                      </td>
-                      {canManage && (
-                        <td className="py-3 px-4">
-                          <div className="flex flex-wrap items-center gap-2">
-                            <button
-                              type="button"
-                              onClick={() => openAssign(item.job)}
-                              className="inline-flex items-center gap-1 px-2 py-1 rounded border border-amber-500 text-amber-700 hover:bg-amber-50 text-xs font-medium"
-                              title="Assign another form to this job"
-                            >
-                              <Plus className="w-3 h-3" />
-                              Assign
-                            </button>
-                            {assignment && !assignment.notifiedAt && assignment.status !== 'submitted' && !submission && (
+
+      {!jobsOnTab ? <p className="p-6">No matching jobs. Check the filters or choose another tab.</p> :
+      <div className="overflow-x-auto rounded-xl border">
+        <table className="w-full text-left text-sm">
+          <thead className="bg-gray-50"><tr>
+            {heading('jobNumber','Job #')}{heading('customer','Customer')}
+            {heading('jobStatus','Job status')}{heading('technicians','Technician(s)')}
+            {heading('dateAdded','Date added')}{heading('allocatedAt','Last allocated')}
+            <th>Forms</th><th>Actions</th>
+          </tr></thead>
+          {groups.slice(0,limit).map(item=>{
+            const job=item.job as any, forms=item.assignments;
+            const id=String(job._id||job.id);
+            const status=job.status?.name||'';
+            const latest=Math.max(0,...forms.map(a=>Date.parse(a.assignedAt)||0));
+            return <tbody key={id} className="border-t">
+              <tr>
+                <td className="p-3"><button className="text-amber-700 underline" onClick={()=>navigate('/jobs?job='+id)}>{job.jobNumber}</button></td>
+                <td className="p-3">{customerName(job)}</td><td>{status}</td>
+                <td>{Array.from(new Set(forms.map(a=>a.technician?.name).filter(Boolean))).join(', ')||technicianNames(job)}</td>
+                <td className="p-3">{formatDate(job.createdAt||job.startDate)}</td>
+                <td className="p-3">{latest?formatDate(new Date(latest).toISOString()):'-'}</td>
+                <td>{forms.length?<button className="p-2 text-blue-800 underline" aria-expanded={expanded===id} onClick={()=>setExpanded(expanded===id?'':id)}>{expanded===id?'Hide':'Show'} ({forms.length})</button>:'None'}</td>
+                <td>{canManage&&status.trim().toLowerCase()==='parts ready'&&<button className="flex items-center p-2 text-amber-700" onClick={()=>openAssign(job)}><Plus size={14}/>Assign</button>}</td>
+              </tr>
+              {expanded===id&&forms.map(assignment=>{
+                const submission=assignment.submission;
+                return <tr key={assignment._id} className="bg-blue-50 border-t"><td colSpan={8}>
+                  <div className="flex flex-wrap items-center gap-4 p-4">
+                    <strong>{assignment.template?.name||'Unknown form'}</strong>
+                    <span>{assignment.technician?.name||technicianNames(job)}</span>
+                    <span>Allocated {new Date(assignment.assignedAt).toLocaleString()}</span>
+                    <span>{assignmentStatusLabel(assignment)}</span>
+                    {assignment.notifiedAt&&<span>Notified {formatDate(assignment.notifiedAt)}</span>}
+                    {submission&&<span>{submission.reportNumber} · {formatDate(submission.submittedAt)}</span>}
+                    {canManage&&<>
+                            {assignment && !assignment.hasReceipt && !assignment.notifiedAt && assignment.status !== 'submitted' && !submission && (
                               <button
                                 type="button"
                                 onClick={() => handleNotify(assignment._id)}
@@ -496,17 +450,16 @@ export function PartsReadyJobCards() {
                                 View
                               </button>
                             )}
-                          </div>
-                        </td>
-                      )}
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
-        </div>
-      )}
+                    {(isSuperAdmin||hasPermission('jobs.update'))&&assignment.template?._id&&!assignment.hasReceipt&&!submission&&assignment.status!=='submitted'&&!assignment.completionState&&
+                      <button disabled={busy} className="rounded border border-red-300 px-3 py-1 text-red-800" onClick={()=>withdraw(job,assignment)}>Unassign</button>}
+                    </>}
+                  </div></td></tr>
+              })}
+            </tbody>
+          })}
+        </table>
+        {jobsOnTab>limit&&<button className="p-3 text-blue-800" onClick={()=>setLimit(limit+25)}>Show more jobs</button>}
+      </div>}
 
       {/* Assign template modal */}
       {assigningJob && (

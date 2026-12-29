@@ -100,6 +100,7 @@ interface ApiResponse<T> {
       message: string;
       stack?: string;
       reason?: string;
+      details?: Record<string, unknown>;
     };
   message?: string;
 }
@@ -109,13 +110,17 @@ export class ApiRequestError extends Error {
   readonly kind: ApiFailureKind;
   readonly status?: number;
   readonly reason?: string;
+  readonly reference?: string;
+  readonly details?: Record<string, unknown>;
 
-  constructor(message: string, options: { kind: ApiFailureKind; status?: number; reason?: string }) {
+  constructor(message: string, options: { reference?: string; kind: ApiFailureKind; status?: number; reason?: string; details?: Record<string, unknown> }) {
     super(message);
     this.name = 'ApiRequestError';
     this.kind = options.kind;
     this.status = options.status;
     this.reason = options.reason;
+    this.details = options.details;
+    this.reference = options.reference;
   }
 }
 
@@ -311,6 +316,8 @@ async function apiRequest<T>(
       kind: response.ok ? 'malformed' : classifyApiFailure({ status: response.status }),
       status: response.status,
       reason: data.error?.reason,
+      reference: response.headers?.get?.('X-ARS-Reference') || undefined,
+      details: data.error?.details,
     });
   }
 
@@ -511,6 +518,20 @@ export interface Job {
   bookings?: Array<{
     bookingId?: string;
     bookingRevision?: string;
+    action?: 'cancel';
+    cancellationReason?: string;
+    technicianId?: string;
+    technicianName?: string;
+    startDate?: string;
+    endDate?: string;
+    startTime?: string;
+    endTime?: string;
+    location?: string;
+    notes?: string;
+    hoursWorked?: number;
+  }>;
+  cancelledBookings?: Array<{
+    bookingId: string;
     technicianId: string;
     technicianName?: string;
     startDate: string;
@@ -520,6 +541,11 @@ export interface Job {
     location?: string;
     notes?: string;
     hoursWorked?: number;
+    cancelledAt?: string;
+    cancelledBy?: string;
+    cancelledByName?: string;
+    cancelledByAdminCodes?: string[];
+    cancellationReason?: string;
   }>;
   rsrNumber?: string;
   feedback?: string;

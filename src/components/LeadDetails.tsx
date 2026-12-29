@@ -1,3 +1,4 @@
+import { FormProblem, describeFailure } from './FormProblem';
 import { useState, useEffect, useRef } from 'react';
 import { useAuth } from '../contexts/AuthContext';
 import { getJob, updateJob, getMachinesByCustomer, getTechnicians, getRepCodes, getCustomers, getActivities, getServiceDescriptions, getJobSources, uploadRSRDocument, getRSRDocuments, getRSRDocumentUrl, createJobNote, getJobNotes, uploadJobNoteAttachment, getJobNoteAttachmentUrl, openInspectionPrint, resolveCanonicalMachineSelections, type Job, type Status, type Branch, type Machine, type Technician, type RepCode, type Customer, type Activity, type ServiceDescription, type JobSource, type OverdueJob, type JobRSRDocument, type JobNote, type JobNoteAttachment } from '../lib/api';
@@ -7,6 +8,20 @@ import { HelpIcon } from './ui';
 import { helpContent } from '../config/helpContent';
 import { SmartDateInput } from './SmartDateInput';
 import { isCanonicalMachineSelectable } from '../lib/canonicalMachines';
+import {
+  applyFromDateChange,
+  applyToDateChange,
+  buildBookingsSavePayload,
+  createBookingDraftsFromJob,
+  createEmptyBookingDraft,
+  formatBookingDateRangeLabel,
+  getActiveBookingDrafts,
+  getPendingCancelDrafts,
+  validateBookingDrafts,
+  type BookingDraft,
+  type BookingFieldKey,
+  type BookingValidationError,
+} from '../utils/bookingForm';
 import {
   clearCommittedRSRUploadAttempt,
   createResolvingMachineResolution,
@@ -76,9 +91,27 @@ export function LeadDetails({ lead: initialLead, statuses, branches, adminCodes 
   const [job, setJob] = useState<Job>(normalizeJob(initialLead));
   const [originalJobBeforeEdit, setOriginalJobBeforeEdit] = useState<Job | null>(null);
   const [jobMachineResolution, setJobMachineResolution] = useState<MachineResolutionSnapshot<Machine> | null>(null);
+  const [failure, setFailure] = useState<ReturnType<typeof describeFailure>>();
+  const [invalidDates, setInvalidDates] = useState<Record<string, boolean>>({});
+  const [missing, setMissing] = useState<string[]>([]);
+  const [validation, setValidation] = useState(false);
+  const dateProps = (field: string) => ({
+    ariaInvalid: missing.includes(field) || invalidDates[field],
+    onInvalidChange: (bad: boolean) => {
+      setInvalidDates(prev => ({ ...prev, [field]: bad }));
+      if (!bad) setMissing(prev => prev.filter(key => key !== field));
+    },
+  });
   const [error, setError] = useState<string | null>(null);
   const [machines, setMachines] = useState<Machine[]>([]);
   const [technicians, setTechnicians] = useState<Technician[]>([]);
+  const [technicianProblem, setTechnicianProblem] = useState<ReturnType<typeof describeFailure>>();
+  const [techniciansLoaded, setTechniciansLoaded] = useState(false);
+  const [bookingDrafts, setBookingDrafts] = useState<BookingDraft[]>([]);
+  const [bookingErrors, setBookingErrors] = useState<Record<string, BookingValidationError[]>>({});
+  const [cancelBookingPrompt, setCancelBookingPrompt] = useState<BookingDraft | null>(null);
+  const [showCancelledBookings, setShowCancelledBookings] = useState(false);
+  const bookingFieldRefs = useRef<Record<string, HTMLElement | null>>({});
   const [repCodes, setRepCodes] = useState<RepCode[]>([]);
   const [customers, setCustomers] = useState<Customer[]>([]);
   const [serviceDescriptions, setServiceDescriptions] = useState<ServiceDescription[]>([]);
@@ -179,8 +212,13 @@ export function LeadDetails({ lead: initialLead, statuses, branches, adminCodes 
     try {
       const response = await getTechnicians();
       setTechnicians(response.technicians || []);
+      setTechniciansLoaded(true);
+      setTechnicianProblem(undefined);
     } catch (err) {
-      console.error('Error loading technicians:', err);
+      setTechniciansLoaded(false);
+      setTechnicianProblem(describeFailure(err, {
+        action: 'Load technicians', user: user?.id, job: job.jobNumber, branch: job.branch?.name,
+      }));
     }
   }
 
@@ -606,17 +644,149 @@ export function LeadDetails({ lead: initialLead, statuses, branches, adminCodes 
     setJob({ ...job, machines: job.machines.map((m, n) => n === index ? next : m) });
   }
 
+  function startEditing() {
+    setOriginalJobBeforeEdit({
+      ...job,
+      bookings: Array.isArray(job.bookings) ? job.bookings.map((b) => ({ ...b })) : [],
+    });
+    setBookingDrafts(createBookingDraftsFromJob(job.bookings));
+    setBookingErrors({});
+    setCancelBookingPrompt(null);
+    setError('');
+    setIsEditing(true);
+  }
+
+  function cancelEditing() {
+    setIsEditing(false);
+    setInvalidDates({});
+    setMissing([]);
+    setOriginalJobBeforeEdit(null);
+    setBookingDrafts([]);
+    setBookingErrors({});
+    setCancelBookingPrompt(null);
+    setError('');
+    loadJobDetails();
+  }
+
+  function clearBookingError(clientKey: string, field?: BookingFieldKey) {
+    setBookingErrors((prev) => {
+      const existing = prev[clientKey];
+      if (!existing) return prev;
+      if (field && existing.some(item => item.field !== field)) {
+        return { ...prev, [clientKey]: existing.filter(item => item.field !== field) };
+      }
+      const next = { ...prev };
+      delete next[clientKey];
+      return next;
+    });
+  }
+
+  function focusBookingField(clientKey: string, field: BookingFieldKey) {
+    requestAnimationFrame(() => {
+      const el = bookingFieldRefs.current[`${clientKey}:${field}`];
+      if (el) {
+        el.scrollIntoView({ block: 'center' });
+        if (typeof (el as HTMLInputElement).focus === 'function') {
+          (el as HTMLInputElement).focus();
+        }
+      }
+    });
+  }
+
+  function resolveBookingTechnicianName(draft: { technicianId?: string; technicianName?: string }): string {
+    const match = technicians.find((t) => t._id === draft.technicianId);
+    return match?.name || draft.technicianName || 'Unknown Technician';
+  }
+
+  function updateDraftTechnician(clientKey: string, technicianId: string) {
+    const match = technicians.find((t) => t._id === technicianId);
+    setBookingDrafts((prev) =>
+      prev.map((d) =>
+        d.clientKey === clientKey
+          ? { ...d, technicianId, technicianName: match?.name || (technicianId ? d.technicianName : '') }
+          : d,
+      ),
+    );
+    clearBookingError(clientKey, 'technician');
+  }
+
+  function updateDraftFromDate(clientKey: string, nextValue: string) {
+    setBookingDrafts((prev) =>
+      prev.map((d) => (d.clientKey === clientKey ? applyFromDateChange(d, nextValue) : d)),
+    );
+    clearBookingError(clientKey, 'startDate');
+  }
+
+  function updateDraftToDate(clientKey: string, nextValue: string) {
+    setBookingDrafts((prev) =>
+      prev.map((d) => (d.clientKey === clientKey ? applyToDateChange(d, nextValue) : d)),
+    );
+    clearBookingError(clientKey, 'endDate');
+  }
+
+  function markDraftDateInvalid(clientKey: string, field: 'startDate' | 'endDate', invalid: boolean) {
+    setBookingDrafts((prev) =>
+      prev.map((d) =>
+        d.clientKey === clientKey
+          ? {
+              ...d,
+              ...(field === 'startDate' ? { invalidStartText: invalid } : { invalidEndText: invalid }),
+            }
+          : d,
+      ),
+    );
+
+  }
+
+  function confirmPendingCancelBooking() {
+    if (!cancelBookingPrompt) return;
+    const targetKey = cancelBookingPrompt.clientKey;
+    setBookingDrafts((prev) =>
+      prev.map((d) => (d.clientKey === targetKey ? { ...d, pendingCancel: true } : d)),
+    );
+    clearBookingError(targetKey);
+    setCancelBookingPrompt(null);
+  }
+
+  function undoPendingCancelBooking(clientKey: string) {
+    setBookingDrafts((prev) =>
+      prev.map((d) => (d.clientKey === clientKey ? { ...d, pendingCancel: false } : d)),
+    );
+  }
+
   /**
    * Handles saving the job with all updates including machines.
    * Ensures empty dates are properly sent as null/undefined to clear them.
    */
   async function handleSave() {
+    setFailure(undefined);
+    setValidation(false);
+    const dateLabels: Record<string, string> = {'startDate': 'Start Date', 'dateQuoted': 'Date Quoted', 'registerDate': 'Register Date', 'poDate': 'PO Date', 'invoiceDate': 'Invoice Date', 'dateBooked': 'Date Booked', 'storePackDate': 'Store Pack date'};
+    const badDates = Object.keys(dateLabels).filter(key => invalidDates[key]);
+    const dateMessages = badDates.map(key => 'Enter a valid ' + dateLabels[key] + '.');
+
     setLoading(true);
     setError('');
 
-    // ── Date validation ──────────────────────────────────────────────────────
+    // ── Booking validation (field-specific, ignores completely empty new rows) ──
+    const activeTechnicianIds = new Set(technicians.map((t) => t._id));
+    const originalBookingsById = new Map<string, { technicianId: string }>();
+    for (const orig of originalJobBeforeEdit?.bookings || []) {
+      if (orig.bookingId) {
+        originalBookingsById.set(orig.bookingId, { technicianId: orig.technicianId || '' });
+      }
+    }
+    const bookingValidationErrors = validateBookingDrafts(bookingDrafts, {
+      activeTechnicianIds,
+      techniciansLoaded,
+      originalBookingsById,
+    });
+
+    const errMap: Record<string, BookingValidationError[]> = {};
+    for (const item of bookingValidationErrors) (errMap[item.clientKey] ||= []).push(item);
+    setBookingErrors(errMap);
     // Certain statuses require a corresponding date field to be filled.
-    // A technician booking requires Date Booked.
+    // An active technician booking requires Date Booked.
     const statusName = typeof job.status === 'object'
       ? (job.status as any)?.name?.trim()
       : statuses.find(s => s._id === (job.status as unknown as string))?.name?.trim();
@@ -629,24 +799,29 @@ export function LeadDetails({ lead: initialLead, statuses, branches, adminCodes 
       { match: 'Invoiced',       field: 'invoiceDate',  label: 'Invoice Date'   },
     ];
 
-    const validationErrors: string[] = [];
+    const validationErrors = [...bookingValidationErrors.map(item => item.message), ...dateMessages];
 
     for (const rule of statusDateRules) {
-      if (statusName === rule.match && !job[rule.field]) {
+      if (statusName === rule.match && !job[rule.field] && !badDates.includes(rule.field)) {
+        badDates.push(rule.field);
         validationErrors.push(
           `Please enter the ${rule.label} before attempting to save`
         );
       }
     }
 
-    // Technician booking added → Date Booked required
-    const hasBooking = Array.isArray((job as any).bookings) && (job as any).bookings.length > 0
-      && (job as any).bookings.some((b: any) => b.technicianId);
-    if (hasBooking && !job.dateBooked) {
+    const bookingsPayload = buildBookingsSavePayload(bookingDrafts);
+    const hasBooking = bookingsPayload.some((b) => b.action !== 'cancel' && Boolean(b.technicianId));
+    if (hasBooking && !job.dateBooked && !badDates.includes('dateBooked')) {
+      badDates.push('dateBooked');
       validationErrors.push('Please enter the Date Booked before attempting to save');
     }
 
+    setMissing(badDates);
     if (validationErrors.length > 0) {
+      setValidation(true);
+      const first = bookingValidationErrors[0];
+      if (first) focusBookingField(first.clientKey, first.field);
       setError(validationErrors.join('\n'));
       setLoading(false);
       return;
@@ -660,6 +835,7 @@ export function LeadDetails({ lead: initialLead, statuses, branches, adminCodes 
       delete payload.updatedAt;
       delete payload.createdBy;
       delete payload.creationSource;
+      delete payload.cancelledBookings;
       delete payload._id;
       delete payload.__v;
       if (payload.techBooked && typeof payload.techBooked === 'object') {
@@ -728,22 +904,8 @@ export function LeadDetails({ lead: initialLead, statuses, branches, adminCodes 
       } else if (payload.customer) {
         payload.cashCustomer = null;
       }
-      // Include bookings array (ensure it's properly formatted)
-      if (payload.bookings && Array.isArray(payload.bookings)) {
-        payload.bookings = payload.bookings.map((b: any) => ({
-          bookingId: b.bookingId, bookingRevision: b.bookingRevision,
-          technicianId: b.technicianId,
-          startDate: b.startDate,
-          endDate: b.endDate,
-          startTime: b.startTime,
-          endTime: b.endTime,
-          location: b.location,
-          notes: b.notes
-        }));
-        console.log('Sending bookings to API:', payload.bookings);
-      } else {
-        console.log('No bookings in payload or not an array:', payload.bookings);
-      }
+      // Include validated, non-empty bookings and explicit cancellation requests
+      payload.bookings = bookingsPayload;
 
       // Reps can only update a limited set of fields.
       // Keep the payload aligned with the backend enforcement, and show a clear warning
@@ -791,6 +953,10 @@ export function LeadDetails({ lead: initialLead, statuses, branches, adminCodes 
 
         if (originalJobBeforeEdit) {
           repDisallowedChanges = repWarnKeys.filter((key) => {
+            if (key === 'bookings') {
+              const beforePayload = buildBookingsSavePayload(createBookingDraftsFromJob(originalJobBeforeEdit.bookings));
+              return JSON.stringify(beforePayload) !== JSON.stringify(bookingsPayload);
+            }
             const before = toComparable((originalJobBeforeEdit as any)[key]);
             const after = toComparable((job as any)[key]);
             return JSON.stringify(before) !== JSON.stringify(after);
@@ -816,9 +982,7 @@ export function LeadDetails({ lead: initialLead, statuses, branches, adminCodes 
         payload = repPayload;
       }
 
-      console.log('Full payload being sent:', payload);
       const response = await updateJob(job._id, payload);
-      console.log('Update job response:', response);
       
       // Update local job state with the response which includes bookings
       if (response?.job) {
@@ -827,11 +991,15 @@ export function LeadDetails({ lead: initialLead, statuses, branches, adminCodes 
           normalizedJob.bookings = [];
         }
         setJob(normalizedJob);
-        console.log('Job state updated with bookings:', normalizedJob.bookings);
       }
       
       setIsEditing(false);
+      setInvalidDates({});
+      setMissing([]);
       setOriginalJobBeforeEdit(null);
+      setBookingDrafts([]);
+      setBookingErrors({});
+      setCancelBookingPrompt(null);
       onUpdate();
 
       // Show a post-save warning if the rep tried to change disallowed fields.
@@ -845,7 +1013,43 @@ export function LeadDetails({ lead: initialLead, statuses, branches, adminCodes 
       }
     } catch (err: any) {
       // Parse error message for better user feedback
+      const problem = describeFailure(err, { user: user?.id, action: 'Save job', job: job.jobNumber, branch: job.branch?.name });
+      setFailure(problem);
+      if (problem.message) { setError(problem.message); return; }
       const errorMsg = err.message || 'Failed to update job';
+      const details = err?.details as {
+        field?: BookingFieldKey;
+        bookingIndex?: number;
+        bookingNumber?: number;
+        bookingId?: string;
+      } | undefined;
+
+      if (details?.field && (typeof details.bookingIndex === 'number' || details.bookingId)) {
+        const activeNonEmpty = bookingDrafts.filter(
+          (d) =>
+            !d.pendingCancel &&
+            (Boolean(d.bookingId) || Boolean(d.technicianId.trim() || d.startDate.trim() || d.endDate.trim())),
+        );
+        const matchedDraft =
+          (details.bookingId ? activeNonEmpty.find((d) => d.bookingId === details.bookingId) : undefined) ||
+          (typeof details.bookingIndex === 'number' ? activeNonEmpty[details.bookingIndex] : undefined);
+        if (matchedDraft) {
+          const bookingNumber = getActiveBookingDrafts(bookingDrafts).indexOf(matchedDraft) + 1;
+          const message = errorMsg.replace(/Booking \d+/g, 'Booking ' + bookingNumber);
+          setBookingErrors({
+            [matchedDraft.clientKey]: [{
+              clientKey: matchedDraft.clientKey,
+              bookingIndex: details.bookingIndex ?? 0,
+              bookingNumber,
+              field: details.field,
+              message,
+            }],
+          });
+          focusBookingField(matchedDraft.clientKey, details.field);
+          setError(message);
+          return;
+        }
+      }
       
       // Check if it's a duplicate job number error from backend
       if (errorMsg.includes('duplicate') && errorMsg.includes('jobNumber')) {
@@ -893,52 +1097,8 @@ export function LeadDetails({ lead: initialLead, statuses, branches, adminCodes 
 
   return (
     <>
-      {error && (
-        <div className="fixed inset-0 flex items-center justify-center p-4 z-[100] pointer-events-none">
-          <div className="bg-gradient-to-r from-[#0969a9] to-[#0a7bc4] text-white rounded-2xl shadow-2xl max-w-md w-full p-6 pointer-events-auto relative">
-            <button
-              onClick={() => setError('')}
-              className="absolute top-4 right-4 text-white hover:bg-white/20 rounded-lg p-1 transition-colors"
-              type="button"
-            >
-              <X className="w-5 h-5" />
-            </button>
-            <div className="text-center pr-8 whitespace-pre-line">
-              {error.split('\n').map((line, index) => {
-                if (line.startsWith('•')) {
-                  return (
-                    <div key={index} className="text-sm mb-1">
-                      {line.replace('• ', '')}
-                    </div>
-                  );
-                }
-                if (line.includes('❌') || /^[A-Z\s]+$/.test(line.trim())) {
-                  return (
-                    <h3 key={index} className="text-lg font-semibold mb-3">
-                      {line}
-                    </h3>
-                  );
-                }
-                if (line.trim()) {
-                  return (
-                    <p key={index} className="text-sm mb-2">
-                      {line}
-                    </p>
-                  );
-                }
-                return <div key={index} className="h-2" />;
-              })}
-            </div>
-            <button
-              onClick={() => setError('')}
-              className="w-full mt-6 px-4 py-2.5 bg-white text-[#0969a9] rounded-lg font-medium hover:bg-gray-100 transition-all"
-              type="button"
-            >
-              OK
-            </button>
-          </div>
-        </div>
-      )}
+      {error && <FormProblem title={'Job ' + job.jobNumber} message={error} failure={failure}
+        validation={validation} close={() => { setError(''); setFailure(undefined); setValidation(false); }} />}
 
       <div className="fixed inset-0 bg-black/50 backdrop-blur-sm flex items-center justify-center z-50 p-4" onClick={onClose}>
         <div className="bg-white rounded-2xl shadow-2xl max-w-5xl w-full max-h-[90vh] overflow-y-auto" onClick={(e) => e.stopPropagation()}>
@@ -966,8 +1126,7 @@ export function LeadDetails({ lead: initialLead, statuses, branches, adminCodes 
                       if (isEditing) {
                         handleSave();
                       } else {
-                        setOriginalJobBeforeEdit(job);
-                        setIsEditing(true);
+                        startEditing();
                       }
                     }}
                     disabled={loading}
@@ -990,9 +1149,7 @@ export function LeadDetails({ lead: initialLead, statuses, branches, adminCodes 
                     <button
                       onClick={(e) => {
                         e.stopPropagation();
-                        setIsEditing(false);
-                        setOriginalJobBeforeEdit(null);
-                        loadJobDetails(); // Reload to reset changes
+                        cancelEditing();
                       }}
                       className="px-4 py-2 bg-white/20 hover:bg-white/30 rounded-lg transition-all font-bold text-[14px] uppercase"
                       type="button"
@@ -1433,88 +1590,257 @@ export function LeadDetails({ lead: initialLead, statuses, branches, adminCodes 
                   )}
                 </div>
 
-                <div>
-                  <label className="block text-[14px] font-semibold text-slate-900 mb-2">Technician Bookings</label>
+                <div className="scroll-mt-28">
+                  <label className="block text-[14px] font-semibold text-slate-900 mb-2 scroll-mt-28">Technician Bookings</label>
+                  {technicianProblem && (
+                    <div role="alert" className="mb-3 rounded border border-red-400 bg-red-50 p-3 text-sm text-red-900">
+                      The technician list could not load. Try again before changing a booking.
+                      <button type="button" className="ml-2 underline" onClick={loadTechnicians}>Retry</button>
+                      <button type="button" className="ml-2 underline" onClick={() => {
+                        setFailure(technicianProblem);
+                        setError('The technician list could not load. Close this message and choose Retry under Technician Bookings.');
+                      }}>Show details</button>
+                    </div>
+                  )}
                   {isEditing ? (
-                    <div className="space-y-2">
-                      {(job.bookings || []).map((booking, idx) => (
-                        <div key={idx} className="flex gap-2 items-center flex-wrap" onClick={(e) => e.stopPropagation()}>
-                          <select
-                            value={booking.technicianId || ''}
-                            onChange={e => {
-                              const updated = [...(job.bookings || [])];
-                              updated[idx].technicianId = e.target.value;
-                              setJob({ ...job, bookings: updated });
-                            }}
-                            onClick={e => e.stopPropagation()}
-                            onFocus={e => e.stopPropagation()}
-                            style={{ fontSize: '15px' }} className="px-3 py-2 border border-gray-300 rounded-[8px] flex-shrink-0"
+                    <div className="space-y-3">
+                      {getActiveBookingDrafts(bookingDrafts).map((booking, idx) => {
+                        const rowError = bookingErrors[booking.clientKey];
+                        const techErr = rowError?.some(item => item.field === 'technician');
+                        const startErr = rowError?.some(item => item.field === 'startDate');
+                        const endErr = rowError?.some(item => item.field === 'endDate');
+                        const isSavedBooking = Boolean(booking.bookingId);
+                        const hasInactiveSavedTech =
+                          Boolean(booking.technicianId) &&
+                          !technicians.some((t) => t._id === booking.technicianId);
+
+                        return (
+                          <div
+                            key={booking.clientKey}
+                            className={`p-3 rounded-[10px] border space-y-2.5 ${
+                              rowError ? 'border-red-400 bg-red-50/40' : 'border-slate-200 bg-slate-50/60'
+                            }`}
+                            onClick={(e) => e.stopPropagation()}
                           >
-                            <option value="">Select Technician</option>
-                            {technicians.map(tech => (
-                              <option key={tech._id} value={tech._id}>{tech.name}</option>
-                            ))}
-                          </select>
-                          <label className="text-xs text-gray-600 flex-shrink-0">From:</label>
-                          <SmartDateInput
-                            value={booking.startDate ? booking.startDate.split('T')[0] : ''}
-                            onChange={e => {
-                              const updated = [...(job.bookings || [])];
-                              updated[idx].startDate = e.target.value;
-                              setJob({ ...job, bookings: updated });
-                            }}
-                            style={{ fontSize: '15px' }} className="px-3 py-2 border border-gray-300 rounded-[8px]"
-                          />
-                          <label className="text-xs text-gray-600 flex-shrink-0">To:</label>
-                          <SmartDateInput
-                            value={booking.endDate ? booking.endDate.split('T')[0] : ''}
-                            onChange={e => {
-                              const updated = [...(job.bookings || [])];
-                              updated[idx].endDate = e.target.value;
-                              setJob({ ...job, bookings: updated });
-                            }}
-                            style={{ fontSize: '15px' }} className="px-3 py-2 border border-gray-300 rounded-[8px] w-40"
-                          />
-                          {!booking.bookingId && (<button 
-                            type="button"
-                            onMouseDown={(e) => {
-                              e.preventDefault();
-                              e.stopPropagation();
-                              console.log('Remove button clicked for booking index:', idx);
-                              const updated = (job.bookings || []).filter((_, i) => i !== idx);
-                              setJob({ ...job, bookings: updated });
-                            }}
-                            onClick={(e) => {
-                              e.preventDefault();
-                              e.stopPropagation();
-                            }}
-                            className="px-3 py-2 text-red-600 hover:bg-red-50 rounded-[8px] text-sm font-medium transition-colors flex-shrink-0 cursor-pointer"
-                            style={{ pointerEvents: 'auto', zIndex: 10 }}
-                          >
-                            Remove
-                          </button>)}
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="text-xs font-semibold uppercase tracking-wide text-slate-600">
+                                Booking {idx + 1}
+                                {isSavedBooking ? '' : ' (New)'}
+                              </span>
+                              {isSavedBooking ? (
+                                <button
+                                  type="button"
+                                  onClick={(e) => {
+                                    e.preventDefault();
+                                    e.stopPropagation();
+                                    setCancelBookingPrompt(booking);
+                                  }}
+                                  className="px-3 py-1.5 text-red-700 bg-red-50 hover:bg-red-100 border border-red-300 rounded-[8px] text-xs font-semibold transition-colors cursor-pointer"
+                                >
+                                  Cancel Booking
+                                </button>
+                              ) : (
+                                <button
+                                  type="button"
+                                  onClick={(e) => {
+                                    e.preventDefault();
+                                    e.stopPropagation();
+                                    setBookingDrafts((prev) =>
+                                      prev.filter((d) => d.clientKey !== booking.clientKey),
+                                    );
+                                    clearBookingError(booking.clientKey);
+                                  }}
+                                  className="px-3 py-1.5 text-red-600 hover:bg-red-50 rounded-[8px] text-xs font-semibold transition-colors cursor-pointer"
+                                >
+                                  Remove
+                                </button>
+                              )}
+                            </div>
+
+                            <div className="flex flex-col sm:flex-row sm:items-center gap-2 flex-wrap">
+                              <select
+                                ref={(el) => {
+                                  bookingFieldRefs.current[`${booking.clientKey}:technician`] = el;
+                                }}
+                                aria-label={`Technician for Booking ${idx + 1}`}
+                                aria-invalid={techErr || undefined}
+                                value={booking.technicianId || ''}
+                                onChange={(e) => updateDraftTechnician(booking.clientKey, e.target.value)}
+                                onClick={(e) => e.stopPropagation()}
+                                onFocus={(e) => e.stopPropagation()}
+                                style={{ fontSize: '15px' }}
+                                className={`px-3 py-2 border rounded-[8px] bg-white min-w-[180px] flex-1 ${
+                                  techErr
+                                    ? 'border-red-500 ring-2 ring-red-200'
+                                    : 'border-gray-300 focus:ring-2 focus:ring-ars-primary focus:border-transparent'
+                                }`}
+                              >
+                                <option value="">Select Technician</option>
+                                {hasInactiveSavedTech && (
+                                  <option value={booking.technicianId}>
+                                    {booking.technicianName || 'Previous Technician'} (Inactive)
+                                  </option>
+                                )}
+                                {technicians.map((tech) => (
+                                  <option key={tech._id} value={tech._id}>
+                                    {tech.name}
+                                  </option>
+                                ))}
+                              </select>
+
+                              <div className="flex items-center gap-2 flex-wrap">
+                                <div className="flex items-center gap-1.5">
+                                  <label className="text-xs font-medium text-gray-600 flex-shrink-0">From:</label>
+                                  <SmartDateInput
+                                    inputRef={(el) => {
+                                      bookingFieldRefs.current[`${booking.clientKey}:startDate`] = el;
+                                    }}
+                                    ariaLabel={`From date for Booking ${idx + 1}`}
+                                    ariaInvalid={startErr}
+                                    value={booking.startDate}
+                                    onChange={(e) => updateDraftFromDate(booking.clientKey, e.target.value)}
+                                    onInvalidChange={(invalid) =>
+                                      markDraftDateInvalid(booking.clientKey, 'startDate', invalid)
+                                    }
+                                    wrapperClassName="relative w-40"
+                                    style={{ fontSize: '15px' }}
+                                    className={`w-full px-3 py-2 border rounded-[8px] bg-white ${
+                                      startErr
+                                        ? 'border-red-500 ring-2 ring-red-200'
+                                        : 'border-gray-300 focus:ring-2 focus:ring-ars-primary focus:border-transparent'
+                                    }`}
+                                  />
+                                </div>
+
+                                <div className="flex items-center gap-1.5">
+                                  <label className="text-xs font-medium text-gray-600 flex-shrink-0">To:</label>
+                                  <SmartDateInput
+                                    inputRef={(el) => {
+                                      bookingFieldRefs.current[`${booking.clientKey}:endDate`] = el;
+                                    }}
+                                    ariaLabel={`To date for Booking ${idx + 1}`}
+                                    ariaInvalid={endErr}
+                                    value={booking.endDate}
+                                    onChange={(e) => updateDraftToDate(booking.clientKey, e.target.value)}
+                                    onInvalidChange={(invalid) =>
+                                      markDraftDateInvalid(booking.clientKey, 'endDate', invalid)
+                                    }
+                                    wrapperClassName="relative w-40"
+                                    style={{ fontSize: '15px' }}
+                                    className={`w-full px-3 py-2 border rounded-[8px] bg-white ${
+                                      endErr
+                                        ? 'border-red-500 ring-2 ring-red-200'
+                                        : 'border-gray-300 focus:ring-2 focus:ring-ars-primary focus:border-transparent'
+                                    }`}
+                                  />
+                                </div>
+                              </div>
+                            </div>
+
+                            {rowError && (
+                              <p role="alert" className="text-xs font-medium text-red-700">
+                                {rowError.map(item => <span className="block" key={item.field}>{item.message}</span>)}
+                              </p>
+                            )}
+                          </div>
+                        );
+                      })}
+
+                      {getPendingCancelDrafts(bookingDrafts).length > 0 && (
+                        <div className="space-y-2 pt-1">
+                          {getPendingCancelDrafts(bookingDrafts).map((cancelled) => (
+                            <div
+                              key={cancelled.clientKey}
+                              className="p-3 rounded-[10px] border border-amber-300 bg-amber-50 flex flex-wrap items-center justify-between gap-2"
+                            >
+                              <div className="text-sm text-amber-950">
+                                <span className="line-through font-medium">
+                                  {resolveBookingTechnicianName(cancelled)} —{' '}
+                                  {formatBookingDateRangeLabel(cancelled.startDate, cancelled.endDate)}
+                                </span>
+                                <p className="text-xs text-amber-800 mt-0.5">
+                                  Pending cancellation — takes effect when you click Save.
+                                </p>
+                              </div>
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.preventDefault();
+                                  e.stopPropagation();
+                                  undoPendingCancelBooking(cancelled.clientKey);
+                                }}
+                                className="px-3 py-1.5 bg-white border border-amber-400 text-amber-900 hover:bg-amber-100 rounded-[8px] text-xs font-semibold transition-colors cursor-pointer"
+                              >
+                                Keep Booking
+                              </button>
+                            </div>
+                          ))}
                         </div>
-                      ))}
-                      <button type="button" onClick={() => {
-                        setJob({ ...job, bookings: [...(job.bookings || []), { technicianId: '', startDate: '', endDate: '' }] });
-                      }} className="px-4 py-2 bg-blue-600 text-white rounded-[8px] hover:bg-blue-700 transition-colors text-sm font-medium">Add Booking</button>
+                      )}
+
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setBookingDrafts((prev) => [...prev, createEmptyBookingDraft()]);
+                        }}
+                        className="px-4 py-2 bg-blue-600 text-white rounded-[8px] hover:bg-blue-700 transition-colors text-sm font-medium"
+                      >
+                        Add Booking
+                      </button>
                     </div>
                   ) : (
-                    <div className="px-4 py-3 bg-gray-50 rounded-[8px]">
-                      {(job.bookings || []).length > 0 ? (
-                        <ul className="space-y-1">
-                          {job.bookings?.map((booking, idx) => {
-                            const tech = technicians.find(t => t._id === booking.technicianId);
-                            const startDate = booking.startDate ? booking.startDate.split('T')[0] : '';
-                            const endDate = booking.endDate ? booking.endDate.split('T')[0] : '';
-                            return (
-                              <li key={idx} className="text-ars-heading">
-                                <span className="font-medium">{tech?.name || 'Unknown'}</span> - {startDate} to {endDate}
-                              </li>
-                            );
-                          })}
-                        </ul>
-                      ) : <span className="text-ars-heading">No bookings</span>}
+                    <div className="space-y-2">
+                      <div className="px-4 py-3 bg-gray-50 rounded-[8px]">
+                        {(job.bookings || []).length > 0 ? (
+                          <ul className="space-y-1">
+                            {job.bookings?.map((booking, idx) => {
+                              const tech = technicians.find((t) => t._id === booking.technicianId);
+                              const techName = tech?.name || booking.technicianName || 'Unknown';
+                              return (
+                                <li key={booking.bookingId || idx} className="text-ars-heading">
+                                  <span className="font-medium">{techName}</span> -{' '}
+                                  {formatBookingDateRangeLabel(booking.startDate, booking.endDate)}
+                                </li>
+                              );
+                            })}
+                          </ul>
+                        ) : (
+                          <span className="text-ars-heading">No bookings</span>
+                        )}
+                      </div>
+
+                      {(job.cancelledBookings || []).length > 0 && (
+                        <div className="px-3 py-2 bg-slate-50 border border-slate-200 rounded-[8px]">
+                          <button
+                            type="button"
+                            onClick={() => setShowCancelledBookings((prev) => !prev)}
+                            className="flex items-center justify-between w-full text-xs font-semibold text-slate-600 hover:text-slate-900"
+                          >
+                            <span>
+                              Cancelled booking history ({job.cancelledBookings?.length})
+                            </span>
+                            {showCancelledBookings ? (
+                              <ChevronUp className="w-4 h-4" />
+                            ) : (
+                              <ChevronDown className="w-4 h-4" />
+                            )}
+                          </button>
+                          {showCancelledBookings && (
+                            <ul className="mt-2 space-y-1.5 border-t border-slate-200 pt-2">
+                              {job.cancelledBookings?.map((cb) => (
+                                <li key={cb.bookingId} className="text-xs text-slate-600">
+                                  <span className="font-medium text-slate-700">
+                                    {cb.technicianName || 'Unknown Technician'}
+                                  </span>{' '}
+                                  ({formatBookingDateRangeLabel(cb.startDate, cb.endDate)}) — Cancelled
+                                  {cb.cancelledByName ? ` by ${cb.cancelledByName}` : ''}
+                                  {cb.cancelledAt ? ` on ${formatDateTime(cb.cancelledAt)}` : ''}
+                                </li>
+                              ))}
+                            </ul>
+                          )}
+                        </div>
+                      )}
                     </div>
                   )}
                 </div>
@@ -1528,7 +1854,7 @@ export function LeadDetails({ lead: initialLead, statuses, branches, adminCodes 
                 <div>
                   <label className="block text-[14px] font-semibold text-slate-900 mb-2">Start Date</label>
                   {isEditing ? (
-                    <SmartDateInput
+                    <SmartDateInput {...dateProps('startDate')}
                       value={job.startDate ? (typeof job.startDate === 'string' ? job.startDate.split('T')[0] : new Date(job.startDate).toISOString().split('T')[0]) : ''}
                       onChange={(e) => setJob({ ...job, startDate: e.target.value ? new Date(e.target.value).toISOString() : undefined })}
                       style={{ fontSize: '15px' }} className="w-full px-4 py-3 border border-gray-300 rounded-[8px] focus:ring-2 focus:ring-ars-primary focus:border-transparent"
@@ -1543,7 +1869,7 @@ export function LeadDetails({ lead: initialLead, statuses, branches, adminCodes 
                 <div>
                   <label className="block text-[14px] font-semibold text-slate-900 mb-2">Date Quoted</label>
                   {isEditing ? (
-                    <SmartDateInput
+                    <SmartDateInput {...dateProps('dateQuoted')}
                       value={job.dateQuoted ? (typeof job.dateQuoted === 'string' ? job.dateQuoted.split('T')[0] : new Date(job.dateQuoted).toISOString().split('T')[0]) : ''}
                       onChange={(e) => setJob({ ...job, dateQuoted: e.target.value ? new Date(e.target.value).toISOString() : undefined })}
                       style={{ fontSize: '15px' }} className="w-full px-4 py-3 border border-gray-300 rounded-[8px] focus:ring-2 focus:ring-ars-primary focus:border-transparent"
@@ -1558,7 +1884,7 @@ export function LeadDetails({ lead: initialLead, statuses, branches, adminCodes 
                 <div>
                   <label className="block text-[14px] font-semibold text-slate-900 mb-2">Register Date</label>
                   {isEditing ? (
-                    <SmartDateInput
+                    <SmartDateInput {...dateProps('registerDate')}
                       value={job.registerDate ? (typeof job.registerDate === 'string' ? job.registerDate.split('T')[0] : new Date(job.registerDate).toISOString().split('T')[0]) : ''}
                       onChange={(e) => setJob({ ...job, registerDate: e.target.value ? new Date(e.target.value).toISOString() : undefined })}
                       style={{ fontSize: '15px' }} className="w-full px-4 py-3 border border-gray-300 rounded-[8px] focus:ring-2 focus:ring-ars-primary focus:border-transparent"
@@ -1573,7 +1899,7 @@ export function LeadDetails({ lead: initialLead, statuses, branches, adminCodes 
                 <div>
                   <label className="block text-[14px] font-semibold text-slate-900 mb-2">Date Booked</label>
                   {isEditing ? (
-                    <SmartDateInput
+                    <SmartDateInput {...dateProps('dateBooked')}
                       value={job.dateBooked ? (typeof job.dateBooked === 'string' ? job.dateBooked.split('T')[0] : new Date(job.dateBooked).toISOString().split('T')[0]) : ''}
                       onChange={(e) => setJob({ ...job, dateBooked: e.target.value ? new Date(e.target.value).toISOString() : undefined })}
                       style={{ fontSize: '15px' }} className="w-full px-4 py-3 border border-gray-300 rounded-[8px] focus:ring-2 focus:ring-ars-primary focus:border-transparent"
@@ -1588,7 +1914,7 @@ export function LeadDetails({ lead: initialLead, statuses, branches, adminCodes 
                 <div>
                   <label className="block text-[14px] font-semibold text-slate-900 mb-2">PO Date</label>
                   {isEditing ? (
-                    <SmartDateInput
+                    <SmartDateInput {...dateProps('poDate')}
                       value={job.poDate ? (typeof job.poDate === 'string' ? job.poDate.split('T')[0] : new Date(job.poDate).toISOString().split('T')[0]) : ''}
                       onChange={(e) => setJob({ ...job, poDate: e.target.value ? new Date(e.target.value).toISOString() : undefined })}
                       style={{ fontSize: '15px' }} className="w-full px-4 py-3 border border-gray-300 rounded-[8px] focus:ring-2 focus:ring-ars-primary focus:border-transparent"
@@ -1603,7 +1929,7 @@ export function LeadDetails({ lead: initialLead, statuses, branches, adminCodes 
                 <div>
                   <label className="block text-[14px] font-semibold text-slate-900 mb-2">Invoice Date</label>
                   {isEditing ? (
-                    <SmartDateInput
+                    <SmartDateInput {...dateProps('invoiceDate')}
                       value={job.invoiceDate ? (typeof job.invoiceDate === 'string' ? job.invoiceDate.split('T')[0] : new Date(job.invoiceDate).toISOString().split('T')[0]) : ''}
                       onChange={(e) => setJob({ ...job, invoiceDate: e.target.value ? new Date(e.target.value).toISOString() : undefined })}
                       style={{ fontSize: '15px' }} className="w-full px-4 py-3 border border-gray-300 rounded-[8px] focus:ring-2 focus:ring-ars-primary focus:border-transparent"
@@ -1733,7 +2059,7 @@ export function LeadDetails({ lead: initialLead, statuses, branches, adminCodes 
                         style={{ fontSize: '15px' }} className="flex-1 px-4 py-3 border border-gray-300 rounded-[8px] focus:ring-2 focus:ring-ars-primary focus:border-transparent"
                         placeholder="Store Pack"
                       />
-                      <SmartDateInput
+                      <SmartDateInput {...dateProps('storePackDate')}
                         value={job.storePackDate ? new Date(job.storePackDate).toISOString().split('T')[0] : ''}
                         onChange={(e) => setJob({ ...job, storePackDate: e.target.value || undefined })}
                         style={{ fontSize: '15px' }} className="w-40 px-3 py-3 border border-gray-300 rounded-[8px] focus:ring-2 focus:ring-ars-primary focus:border-transparent"
@@ -2606,6 +2932,82 @@ export function LeadDetails({ lead: initialLead, statuses, branches, adminCodes 
         </div>
       </div>
     </div>
+
+      {/* Cancel Booking Confirmation Modal */}
+      {cancelBookingPrompt && (
+        <div
+          className="fixed inset-0 z-[80] flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="cancel-booking-modal-title"
+          onClick={() => setCancelBookingPrompt(null)}
+        >
+          <div
+            className="bg-white rounded-2xl shadow-2xl max-w-md w-full p-6 space-y-4"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-start justify-between gap-3">
+              <h3 id="cancel-booking-modal-title" className="text-lg font-bold text-slate-900">
+                Cancel Booking
+              </h3>
+              <button
+                type="button"
+                onClick={() => setCancelBookingPrompt(null)}
+                className="p-1 text-slate-400 hover:text-slate-600 rounded-lg"
+                aria-label="Close confirmation"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <div className="rounded-xl bg-slate-50 border border-slate-200 p-3.5 text-sm space-y-1">
+              <div>
+                <span className="font-semibold text-slate-700">Job:</span>{' '}
+                <span className="text-slate-900 font-medium">{job.jobNumber}</span>
+              </div>
+              <div>
+                <span className="font-semibold text-slate-700">Technician:</span>{' '}
+                <span className="text-slate-900">{resolveBookingTechnicianName(cancelBookingPrompt)}</span>
+              </div>
+              <div>
+                <span className="font-semibold text-slate-700">Booking Dates:</span>{' '}
+                <span className="text-slate-900">
+                  {formatBookingDateRangeLabel(cancelBookingPrompt.startDate, cancelBookingPrompt.endDate)}
+                </span>
+              </div>
+            </div>
+
+            <div className="text-sm text-slate-700 space-y-2">
+              <p className="font-medium text-slate-900">
+                Are you sure you want to cancel this booking?
+              </p>
+              <p>
+                This will remove the technician&apos;s booking from the active schedule. The original booking will remain in the job history.
+              </p>
+              <p className="text-xs text-slate-500">
+                The cancellation will take effect when you click Save.
+              </p>
+            </div>
+
+            <div className="flex items-center justify-end gap-3 pt-2">
+              <button
+                type="button"
+                onClick={() => setCancelBookingPrompt(null)}
+                className="px-4 py-2.5 border border-slate-300 text-slate-700 hover:bg-slate-50 rounded-lg text-sm font-semibold transition-colors"
+              >
+                Keep Booking
+              </button>
+              <button
+                type="button"
+                onClick={confirmPendingCancelBooking}
+                className="px-4 py-2.5 bg-red-600 hover:bg-red-700 text-white rounded-lg text-sm font-semibold transition-colors"
+              >
+                Cancel Booking
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* RSR Document Preview Modal */}
       {showRSRPreview && previewRSR && (

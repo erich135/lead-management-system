@@ -1,5 +1,8 @@
+import { applyFromDateChange, applyToDateChange, createEmptyBookingDraft, buildBookingsSavePayload,
+  validateBookingDrafts, isBookingDraftCompletelyEmpty, type BookingDraft, type BookingValidationError } from '../utils/bookingForm';
+import { FormProblem, describeFailure } from './FormProblem';
 import { useState, FormEvent, useEffect, useRef } from 'react';
-import { createJob, getJobs, getStatuses, getBranches, getCustomers, getTechnicians, getServiceDescriptions, getJobSources, getRepCodes, getAdminCodes, getMachinesByCustomer, getRentalMachines, createMachine, getMachineTypes, resolveCanonicalMachineSelections, claimInspectionFollowUp, confirmInspectionFollowUp, releaseInspectionFollowUp, type Status, type Branch, type Customer, type Technician, type ServiceDescription, type JobSource, type RepCode, type AdminCode, type Machine, type MachineType, type Job } from '../lib/api';
+import { getTechnicians, type Technician, createJob, getJobs, getStatuses, getBranches, getCustomers, getServiceDescriptions, getJobSources, getRepCodes, getAdminCodes, getMachinesByCustomer, getRentalMachines, createMachine, getMachineTypes, resolveCanonicalMachineSelections, claimInspectionFollowUp, confirmInspectionFollowUp, releaseInspectionFollowUp, type Status, type Branch, type Customer, type ServiceDescription, type JobSource, type RepCode, type AdminCode, type Machine, type MachineType, type Job } from '../lib/api';
 import { X, Plus, Wrench } from 'lucide-react';
 import { HelpIcon } from './ui';
 import { helpContent } from '../config/helpContent';
@@ -34,11 +37,44 @@ interface LeadFormProps {
  * Uses the new API structure with proper types and error handling.
  */
 export function LeadForm({ statuses, branches: allBranches, onClose, onSaved, onJobCreated, inspectionFollowUp }: LeadFormProps) {
-  const { user } = useAuth();
+  const { user, isSuperAdmin, hasPermission } = useAuth();
+  const mayBook = isSuperAdmin || (user?.role?.name?.toLowerCase() !== 'rep' && hasPermission('jobs.update'));
+  const [rows, setRows] = useState<BookingDraft[]>(() => [createEmptyBookingDraft()]);
+  const [technicians, setTechnicians] = useState<Technician[]>([]);
+  const [listState, setListState] = useState<'loading' | 'ready' | 'failed'>('loading');
+  const [rowErrors, setRowErrors] = useState<BookingValidationError[]>([]);
+  async function loadTechnicians() {
+    setListState('loading');
+    try {
+      const result = await getTechnicians();
+      setTechnicians(result.technicians);
+      setListState('ready');
+    } catch {
+      setListState('failed');
+    }
+  }
+  useEffect(() => { if (mayBook) void loadTechnicians(); }, [mayBook]);
+  function changeRow(key: string, field: BookingValidationError['field'], change: (draft: BookingDraft) => BookingDraft) {
+    setRows(prev => prev.map(row => row.clientKey === key ? change(row) : row));
+    const row = rows.find(item => item.clientKey === key);
+    const autoTo = field === 'startDate' && row && !row.invalidEndText && (row.autoFollowEndDate || !row.endDate);
+    setRowErrors(prev => prev.filter(err => err.clientKey !== key ||
+      (err.field !== field && !(autoTo && err.field === 'endDate'))));
+  }
   const branches = useMemo(() => jobCreationBranches(allBranches, user), [allBranches, user]);
   const [loading, setLoading] = useState(false);
+  const [failure, setFailure] = useState<ReturnType<typeof describeFailure>>();
+  const [invalidDates, setInvalidDates] = useState<Record<string, boolean>>({});
+  const [missing, setMissing] = useState<string[]>([]);
+  const [validation, setValidation] = useState(false);
+  const dateProps = (field: string) => ({
+    ariaInvalid: missing.includes(field) || invalidDates[field],
+    onInvalidChange: (bad: boolean) => {
+      setInvalidDates(prev => ({ ...prev, [field]: bad }));
+      if (!bad) setMissing(prev => prev.filter(key => key !== field));
+    },
+  });
   const [error, setError] = useState('');
-  const [technicians, setTechnicians] = useState<Technician[]>([]);
   const [serviceDescriptions, setServiceDescriptions] = useState<ServiceDescription[]>([]);
   const [jobSources, setJobSources] = useState<JobSource[]>([]);
   const [machineTypes, setMachineTypes] = useState<MachineType[]>([]);
@@ -83,7 +119,6 @@ export function LeadForm({ statuses, branches: allBranches, onClose, onSaved, on
     repCode: string,
     machines: string[],
     registerDate: string,
-    bookings: Array<{ technician: string, date: string }>,
     rsrNumber: string,
     feedback: string,
     poDate: string,
@@ -111,7 +146,6 @@ export function LeadForm({ statuses, branches: allBranches, onClose, onSaved, on
       repCode: '',
       machines: [],
       registerDate: '',
-      bookings: [{ technician: '', date: '' }],
       rsrNumber: '',
       feedback: '',
       poDate: '',
@@ -128,12 +162,23 @@ export function LeadForm({ statuses, branches: allBranches, onClose, onSaved, on
 
 
 
-  // Load technicians, service descriptions, rep codes, admin codes, and all customers on mount
+  // Keep highlighting until a missing field is actually filled.
+  useEffect(() => {
+    const resolved = new Set([
+      formData.branch && 'Branch (select an accessible branch)',
+      (formData.customer || customerSelection !== 'customer') && 'Customer',
+      (formData.cashCustomer.trim() || customerSelection !== 'cash') && 'Cash Customer Name',
+      formData.adm && 'Admin (ADM)', formData.repCode && 'Rep Code',
+      formData.description && 'Service Description', formData.jobSource && 'Job Source',
+    ]);
+    setMissing(prev => prev.some(key => resolved.has(key)) ? prev.filter(key => !resolved.has(key)) : prev);
+  }, [formData, customerSelection]);
+
+  // Load service descriptions, rep codes, admin codes, and all customers on mount
   useEffect(() => {
     async function loadReferenceData() {
       try {
-        const [techsData, descsData, jobSourcesData, repCodesData, adminCodesData, customersData, machineTypesData] = await Promise.all([
-          getTechnicians().catch(err => { console.error('getTechnicians failed:', err); return { technicians: [] }; }),
+        const [descsData, jobSourcesData, repCodesData, adminCodesData, customersData, machineTypesData] = await Promise.all([
           getServiceDescriptions().catch(err => { console.error('getServiceDescriptions failed:', err); return { descriptions: [] }; }),
           getJobSources().catch(err => { console.error('getJobSources failed:', err); return { sources: [] }; }),
           getRepCodes().catch(err => { console.error('getRepCodes failed:', err); return { repCodes: [] }; }),
@@ -141,7 +186,6 @@ export function LeadForm({ statuses, branches: allBranches, onClose, onSaved, on
           getCustomers({ limit: 10000 }).catch(err => { console.error('getCustomers failed:', err); return { customers: [] }; }),
           getMachineTypes().catch(err => { console.error('getMachineTypes failed:', err); return { machineTypes: [] }; }),
         ]);
-        setTechnicians(techsData.technicians || []);
         setServiceDescriptions(descsData.descriptions || []);
         setJobSources(jobSourcesData.sources || []);
         setRepCodes(repCodesData.repCodes || []);
@@ -149,7 +193,6 @@ export function LeadForm({ statuses, branches: allBranches, onClose, onSaved, on
         setAllCustomers(customersData.customers || []);
         setMachineTypes(machineTypesData.machineTypes || []);
         console.log('Reference data loaded:', { 
-          technicians: techsData.technicians?.length, 
           descriptions: descsData.descriptions?.length,
           jobSources: jobSourcesData.sources?.length,
           repCodes: repCodesData.repCodes?.length,
@@ -417,6 +460,12 @@ export function LeadForm({ statuses, branches: allBranches, onClose, onSaved, on
     e.preventDefault();
     setError('');
     setLoading(true);
+    setFailure(undefined);
+    setValidation(false);
+    const dateLabels: Record<string, string> = {'startDate': 'Start Date', 'dateQuoted': 'Date Quoted', 'registerDate': 'Register Date', 'poDate': 'PO Date', 'invoiceDate': 'Invoice Date', 'storePack': 'Store Pack date'};
+    const badDates = Object.keys(dateLabels).filter(key => invalidDates[key]);
+    const dateMessages = badDates.map(key => 'Enter a valid ' + dateLabels[key] + '.');
+
 
     try {
       // Collect all missing required fields
@@ -448,10 +497,23 @@ export function LeadForm({ statuses, branches: allBranches, onClose, onSaved, on
         missingFields.push('Job Source');
       }
 
+      const errors = validateBookingDrafts(rows, {
+        activeTechnicianIds: new Set(technicians.map(t => t._id)),
+        techniciansLoaded: listState === 'ready',
+        originalBookingsById: new Map(),
+      });
+      setRowErrors(errors);
+      setMissing([...missingFields, ...badDates]);
+      missingFields.push(...errors.map(e => e.message));
+      if (!mayBook && rows.some(row => !isBookingDraftCompletelyEmpty(row))) {
+        missingFields.push('Booking access changed. Check your permissions before saving.');
+      }
+      missingFields.push(...dateMessages);
       // If there are missing fields, show error with list
       if (missingFields.length > 0) {
+        setValidation(true);
         const fieldsList = missingFields.map(field => `• ${field}`).join('\n');
-        setError(`Please select the following fields before saving:\n\n${fieldsList}`);
+        setError(`Complete or correct these fields before saving.\n\n${fieldsList}`);
         setLoading(false);
         return;
       }
@@ -500,6 +562,9 @@ export function LeadForm({ statuses, branches: allBranches, onClose, onSaved, on
         dateQuoted: formData.dateQuoted || undefined,
         notes: formData.notes || undefined,
       };
+
+      const bookings = buildBookingsSavePayload(rows);
+      if (bookings.length) payload.bookings = bookings;
 
       // Add job number if provided (super admin only)
       if (formData.jobNumber && formData.jobNumber.trim()) {
@@ -557,7 +622,22 @@ export function LeadForm({ statuses, branches: allBranches, onClose, onSaved, on
       }
     } catch (err: any) {
       // Parse error message for better user feedback
+      const problem = describeFailure(err, { user: user?.id, action: 'Create job', job: formData.jobNumber, branch: branches.find(b => b._id === formData.branch)?.name });
+      setFailure(problem);
+      if (problem.message) { setError(problem.message); return; }
       const errorMsg = err.message || 'Failed to create job';
+      const index = err?.details?.bookingIndex;
+      const field = err?.details?.field;
+      if (Number.isInteger(index) && ['technician','startDate','endDate'].includes(field)) {
+        const row = rows.filter(r => !isBookingDraftCompletelyEmpty(r))[index];
+        if (row) {
+          const bookingNumber = rows.indexOf(row) + 1;
+          const message = errorMsg.replace(/Booking \d+/g, 'Booking ' + bookingNumber);
+          setRowErrors([{clientKey: row.clientKey, bookingIndex: index, bookingNumber, field, message}]);
+          setError(message);
+          return;
+        }
+      }
       
       // Check if it's a duplicate job number error from backend
       if (errorMsg.includes('duplicate') && errorMsg.includes('jobNumber')) {
@@ -579,59 +659,12 @@ export function LeadForm({ statuses, branches: allBranches, onClose, onSaved, on
 
   return (
     <>
-      {error && (
-        <div className="fixed inset-0 flex items-center justify-center p-4 z-[100] pointer-events-none">
-          <div className="bg-gradient-to-r from-[#0969a9] to-[#0a7bc4] text-white rounded-2xl shadow-2xl max-w-md w-full p-6 pointer-events-auto relative">
-            <button
-              onClick={() => setError('')}
-              className="absolute top-4 right-4 text-white hover:bg-white/20 rounded-lg p-1 transition-colors"
-            >
-              <X className="w-5 h-5" />
-            </button>
-            {/* Display error message with proper formatting */}
-            <div className="text-center pr-8 whitespace-pre-line">
-              {error.split('\n').map((line, index) => {
-                // Check if it's a bullet point line
-                if (line.startsWith('•')) {
-                  return (
-                    <div key={index} className="text-sm mb-1">
-                      {line.replace('• ', '')}
-                    </div>
-                  );
-                }
-                // Check if it's a title line (contains emoji or all caps)
-                else if (line.includes('❌') || /^[A-Z\s]+$/.test(line.trim())) {
-                  return (
-                    <h3 key={index} className="text-lg font-semibold mb-3">
-                      {line}
-                    </h3>
-                  );
-                }
-                // Regular text
-                else if (line.trim()) {
-                  return (
-                    <p key={index} className="text-sm mb-2">
-                      {line}
-                    </p>
-                  );
-                }
-                // Empty line for spacing
-                return <div key={index} className="h-2" />;
-              })}
-            </div>
-            <button
-              onClick={() => setError('')}
-              className="w-full mt-6 px-4 py-2.5 bg-white text-[#0969a9] rounded-lg font-bold text-[14px] hover:bg-gray-100 transition-all uppercase"
-            >
-              OK
-            </button>
-          </div>
-        </div>
-      )}
+      {error && <FormProblem title="Create New Job" message={error} failure={failure}
+        validation={validation} close={() => { setError(''); setFailure(undefined); setValidation(false); }} />}
 
       <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/50 p-0 backdrop-blur-sm md:items-center md:p-4">
         <div className="max-h-[92dvh] w-full max-w-4xl overflow-y-auto rounded-t-2xl bg-white shadow-2xl md:max-h-[90vh] md:rounded-2xl">
-          <div className="sticky top-0 flex items-center justify-between rounded-t-2xl bg-gradient-to-r from-[#0969a9] to-[#0a7bc4] px-4 py-3 text-white md:px-6 md:py-4">
+          <div className="sticky top-0 z-20 flex items-center justify-between rounded-t-2xl bg-gradient-to-r from-[#0969a9] to-[#0a7bc4] px-4 py-3 text-white md:px-6 md:py-4">
             <div>
               <h2 className="text-lg font-bold md:text-xl">Create New Job</h2>
               {inspectionFollowUp ? (
@@ -648,7 +681,7 @@ export function LeadForm({ statuses, branches: allBranches, onClose, onSaved, on
             </button>
           </div>
 
-          <form onSubmit={handleSubmit} className="space-y-5 p-4 md:p-6">{/* Removed inline error display */}
+          <form onSubmit={handleSubmit} className="relative z-0 space-y-5 p-4 md:p-6 [&_[aria-invalid=true]]:ring-2 [&_[aria-invalid=true]]:ring-red-600">{/* Removed inline error display */}
 
           <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
             {true && (
@@ -695,7 +728,7 @@ export function LeadForm({ statuses, branches: allBranches, onClose, onSaved, on
                 <div className="relative">
                   <input
                     type="text"
-                    value={customerSearchTerm}
+                    aria-invalid={missing.includes('Customer') || undefined} value={customerSearchTerm}
                     onChange={(e) => {
                       setCustomerSearchTerm(e.target.value);
                       setShowCustomerDropdown(true);
@@ -775,7 +808,7 @@ export function LeadForm({ statuses, branches: allBranches, onClose, onSaved, on
                 </label>
                 <input
                   type="text"
-                  value={formData.cashCustomer}
+                  aria-invalid={missing.includes('Cash Customer Name') || undefined} value={formData.cashCustomer}
                   onChange={(e) => setFormData({ ...formData, cashCustomer: e.target.value })}
                   style={{ fontSize: '15px' }} className="w-full px-4 py-2.5 border border-gray-300 rounded-[8px] focus:ring-2 focus:ring-ars-primary focus:border-transparent"
                   placeholder="e.g., John Citizen"
@@ -803,7 +836,7 @@ export function LeadForm({ statuses, branches: allBranches, onClose, onSaved, on
                 Rep Code *
               </label>
               <select
-                value={formData.repCode}
+                aria-invalid={missing.includes('Rep Code') || undefined} value={formData.repCode}
                 onChange={(e) => {
                   const selectedRepCodeId = e.target.value;
                   const selectedRepCode = repCodes.find(rc => rc._id === selectedRepCodeId);
@@ -850,7 +883,7 @@ export function LeadForm({ statuses, branches: allBranches, onClose, onSaved, on
                 />
               </label>
               <select
-                value={formData.branch}
+                aria-invalid={missing.includes('Branch (select an accessible branch)') || undefined} value={formData.branch}
                 onChange={(e) => setFormData({ ...formData, branch: e.target.value })}
                 style={{ fontSize: '15px' }} className="w-full px-4 py-2.5 border border-gray-300 rounded-[8px] focus:ring-2 focus:ring-ars-primary focus:border-transparent"
               >
@@ -911,7 +944,7 @@ export function LeadForm({ statuses, branches: allBranches, onClose, onSaved, on
                 Admin (ADM)
               </label>
               <select
-                value={formData.adm}
+                aria-invalid={missing.includes('Admin (ADM)') || undefined} value={formData.adm}
                 onChange={(e) => setFormData({ ...formData, adm: e.target.value })}
                 style={{ fontSize: '15px' }} className="w-full px-4 py-2.5 border border-gray-300 rounded-[8px] focus:ring-2 focus:ring-ars-primary focus:border-transparent"
               >
@@ -967,14 +1000,13 @@ export function LeadForm({ statuses, branches: allBranches, onClose, onSaved, on
               </select>
             </div>
 
-            {/* Technicians multi-select removed; replaced by bookings array UI */}
 
             <div>
               <label className="block text-[14px] font-semibold text-slate-900 mb-2">
                 Service Description
               </label>
               <select
-                value={formData.description}
+                aria-invalid={missing.includes('Service Description') || undefined} value={formData.description}
                 onChange={(e) => setFormData({ ...formData, description: e.target.value })}
                 style={{ fontSize: '15px' }} className="w-full px-4 py-2.5 border border-gray-300 rounded-[8px] focus:ring-2 focus:ring-ars-primary focus:border-transparent"
               >
@@ -996,7 +1028,7 @@ export function LeadForm({ statuses, branches: allBranches, onClose, onSaved, on
                 Job Source
               </label>
               <select
-                value={formData.jobSource}
+                aria-invalid={missing.includes('Job Source') || undefined} value={formData.jobSource}
                 onChange={(e) => setFormData({ ...formData, jobSource: e.target.value })}
                 style={{ fontSize: '15px' }} className="w-full px-4 py-2.5 border border-gray-300 rounded-[8px] focus:ring-2 focus:ring-ars-primary focus:border-transparent"
               >
@@ -1039,7 +1071,7 @@ export function LeadForm({ statuses, branches: allBranches, onClose, onSaved, on
                   size="sm"
                 />
               </label>
-              <SmartDateInput
+              <SmartDateInput {...dateProps('startDate')}
                 value={formData.startDate || getTodayDate()}
                 onChange={(e) => setFormData({ ...formData, startDate: e.target.value })}
                 style={{ fontSize: '15px' }} className="w-full px-4 py-2.5 border border-gray-300 rounded-[8px] focus:ring-2 focus:ring-ars-primary focus:border-transparent"
@@ -1054,7 +1086,7 @@ export function LeadForm({ statuses, branches: allBranches, onClose, onSaved, on
                   size="sm"
                 />
               </label>
-              <SmartDateInput
+              <SmartDateInput {...dateProps('dateQuoted')}
                 value={formData.dateQuoted || ''}
                 onChange={(e) => setFormData({ ...formData, dateQuoted: e.target.value })}
                 style={{ fontSize: '15px' }} className="w-full px-4 py-2.5 border border-gray-300 rounded-[8px] focus:ring-2 focus:ring-ars-primary focus:border-transparent"
@@ -1321,7 +1353,7 @@ export function LeadForm({ statuses, branches: allBranches, onClose, onSaved, on
               <label className="block text-[14px] font-semibold text-slate-900 mb-2">
                 Register Date
               </label>
-              <SmartDateInput
+              <SmartDateInput {...dateProps('registerDate')}
                 value={formData.registerDate}
                 onChange={(e) => setFormData({ ...formData, registerDate: e.target.value })}
                 style={{ fontSize: '15px' }} className="w-full px-4 py-2.5 border border-gray-300 rounded-[8px] focus:ring-2 focus:ring-ars-primary focus:border-transparent"
@@ -1345,7 +1377,7 @@ export function LeadForm({ statuses, branches: allBranches, onClose, onSaved, on
               <label className="block text-[14px] font-semibold text-slate-900 mb-2">
                 PO Date
               </label>
-              <SmartDateInput
+              <SmartDateInput {...dateProps('poDate')}
                 value={formData.poDate}
                 onChange={(e) => setFormData({ ...formData, poDate: e.target.value })}
                 style={{ fontSize: '15px' }} className="w-full px-4 py-2.5 border border-gray-300 rounded-[8px] focus:ring-2 focus:ring-ars-primary focus:border-transparent"
@@ -1382,7 +1414,7 @@ export function LeadForm({ statuses, branches: allBranches, onClose, onSaved, on
               <label className="block text-[14px] font-semibold text-slate-900 mb-2">
                 Store Pack
               </label>
-              <SmartDateInput
+              <SmartDateInput {...dateProps('storePack')}
                 value={formData.storePack}
                 onChange={(e) => setFormData({ ...formData, storePack: e.target.value })}
                 style={{ fontSize: '15px' }} className="w-full px-4 py-2.5 border border-gray-300 rounded-[8px] focus:ring-2 focus:ring-ars-primary focus:border-transparent"
@@ -1393,7 +1425,7 @@ export function LeadForm({ statuses, branches: allBranches, onClose, onSaved, on
               <label className="block text-[14px] font-semibold text-slate-900 mb-2">
                 Invoice Date
               </label>
-              <SmartDateInput
+              <SmartDateInput {...dateProps('invoiceDate')}
                 value={formData.invoiceDate}
                 onChange={(e) => setFormData({ ...formData, invoiceDate: e.target.value })}
                 style={{ fontSize: '15px' }} className="w-full px-4 py-2.5 border border-gray-300 rounded-[8px] focus:ring-2 focus:ring-ars-primary focus:border-transparent"
@@ -1426,43 +1458,61 @@ export function LeadForm({ statuses, branches: allBranches, onClose, onSaved, on
               />
             </div>
 
-            <div>
-              <label className="block text-sm font-semibold text-ars-body mb-2">Technician Bookings</label>
-              <div className="flex flex-col gap-2">
-                {formData.bookings.map((booking, idx) => (
-                  <div key={idx} className="flex gap-2 items-center">
-                    <select
-                      value={booking.technician}
-                      onChange={e => {
-                        const newBookings = [...formData.bookings];
-                        newBookings[idx] = { ...newBookings[idx], technician: e.target.value };
-                        setFormData({ ...formData, bookings: newBookings });
-                      }}
-                      className="px-2 py-2 border border-gray-300 rounded"
-                    >
-                      <option value="">Select Technician</option>
-                      {technicians.map(tech => (
-                        <option key={tech._id} value={tech._id}>{tech.name}</option>
-                      ))}
-                    </select>
-                    <SmartDateInput
-                      value={booking.date}
-                      onChange={e => {
-                        const newBookings = [...formData.bookings];
-                        newBookings[idx] = { ...newBookings[idx], date: e.target.value };
-                        setFormData({ ...formData, bookings: newBookings });
-                      }}
-                      className="px-2 py-2 border border-gray-300 rounded"
-                    />
-                    <button type="button" onClick={() => {
-                      const newBookings = formData.bookings.filter((_, i) => i !== idx);
-                      setFormData({ ...formData, bookings: newBookings });
-                    }} className="px-2 py-1 text-red-600 hover:bg-red-50 rounded">Remove</button>
+            {mayBook && <section className="space-y-3 md:col-span-2" aria-label="Technician Bookings">
+              <h3 className="font-semibold text-slate-900">Technician Bookings</h3>
+              <p className="text-sm text-slate-600">Leave blank to book later. For a one-day booking, enter From and we’ll fill in To.</p>
+              {listState === 'failed' && <p role="alert" className="text-red-700">
+                The technician list could not load. <button type="button" className="underline" onClick={loadTechnicians}>Retry</button>
+              </p>}
+              {rows.map((row, i) => {
+                const key = row.clientKey;
+                const label = ' for Booking ' + (i + 1);
+                const issues = rowErrors.filter(err => err.clientKey === key);
+                const inputClass = 'mt-1 block w-full rounded-lg border border-gray-300 bg-white px-3 py-2 font-normal';
+                return <fieldset key={key} disabled={loading} className="min-w-0 rounded-lg border border-slate-200 p-3">
+                  <legend className="px-1 text-sm text-slate-600">Booking {i + 1}</legend>
+                  <div className="grid grid-cols-2 items-end gap-3 text-sm font-semibold md:grid-cols-[minmax(0,1.5fr)_1fr_1fr_auto]">
+                    <label className="col-span-2 min-w-0 md:col-span-1">Technician
+                      <select aria-label={'Technician' + label} value={row.technicianId} className={inputClass}
+                        aria-invalid={issues.some(e => e.field === 'technician') || undefined}
+                        onChange={e => {
+                          const technicianId = e.target.value;
+                          changeRow(key, 'technician', d => ({ ...d, technicianId }));
+                        }}>
+                        <option value="">{listState === 'loading' ? 'Loading…' : 'Select Technician'}</option>
+                        {technicians.map(t => <option key={t._id} value={t._id}>{t.name}</option>)}
+                      </select>
+                    </label>
+                    {(['startDate', 'endDate'] as const).map(field => {
+                      const from = field === 'startDate';
+                      const title = from ? 'From' : 'To';
+                      const flag = from ? 'invalidStartText' : 'invalidEndText';
+                      return <div key={field} className="min-w-0">
+                        <label htmlFor={key + field}>{title}</label>
+                        <SmartDateInput id={key + field} ariaLabel={title + ' date' + label}
+                          ariaInvalid={issues.some(e => e.field === field)}
+                          className={inputClass} value={row[field]} min={from ? undefined : row.startDate}
+                          onInvalidChange={bad => {
+                            if (Boolean(row[flag]) !== bad) changeRow(key, field, d => ({ ...d, [flag]: bad }));
+                          }}
+                          onChange={e => changeRow(key, field, d => (from ? applyFromDateChange : applyToDateChange)(d, e.target.value))}
+                        />
+                      </div>;
+                    })}
+                    <button type="button" aria-label={'Remove Booking ' + (i + 1)} className="py-2 text-red-700"
+                      onClick={() => {
+                        setRows(prev => prev.filter(item => item.clientKey !== key));
+                        setRowErrors([]);
+                      }}>Remove</button>
                   </div>
-                ))}
-                <button type="button" onClick={() => setFormData({ ...formData, bookings: [...formData.bookings, { technician: '', date: '' }] })} className="px-3 py-1 bg-ars-primary text-white rounded">Add Technician</button>
-              </div>
-            </div>
+                  {issues.map(e => <p key={e.field} className="mt-1 text-sm text-red-700">{e.message}</p>)}
+                </fieldset>;
+              })}
+              <button type="button" disabled={loading} onClick={() => {
+                const draft = createEmptyBookingDraft();
+                setRows(prev => [...prev, draft]);
+              }} className="rounded-lg bg-ars-primary px-4 py-2 text-white">Add Technician</button>
+            </section>}
           </div>
 
           <div className="flex gap-3 justify-end pt-4">

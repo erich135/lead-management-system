@@ -1,3 +1,4 @@
+import { noteApiPath, noteDocuments, type NoteDocumentType } from './noteDocuments';
 /**
  * API service for communicating with the ARS backend.
  * Handles authentication, request/response formatting, and error handling.
@@ -1432,6 +1433,8 @@ export interface CustomerMasterArchiveImpact {
   linkedJobs: number;
   linkedMachines: number;
   openDeliveryNotes: number;
+  openCollectionNotes?: number;
+  openReturnNotes?: number;
   inspections: number;
   activeReadingReminders: number;
   salesProposals: number;
@@ -4839,15 +4842,16 @@ export interface DeliveryAmendments {
     changes: Array<{ field: keyof DeliveryCorrectionValues; previousValue: string; newValue: string }>;
   }>;
 }
-export function getDeliveryAmendments(id: string): Promise<DeliveryAmendments> {
-  return apiRequest('/api/delivery-notes/' + id + '/amendments', { cache: 'no-store' });
+export function getDeliveryAmendments(id: string, documentType: NoteDocumentType = 'delivery'): Promise<DeliveryAmendments> {
+  return apiRequest(noteApiPath(documentType) + '/' + id + '/amendments', { cache: 'no-store' });
 }
-export function saveDeliveryAmendment(id: string, revision: number, values: Partial<DeliveryCorrectionValues>, reason: string): Promise<{ revision: number }> {
-  return apiRequest('/api/delivery-notes/' + id + '/amendments', { method: 'POST', body: JSON.stringify({ revision, values, reason }) });
+export function saveDeliveryAmendment(id: string, revision: number, values: Partial<DeliveryCorrectionValues>, reason: string, documentType: NoteDocumentType = 'delivery'): Promise<{ revision: number }> {
+  return apiRequest(noteApiPath(documentType) + '/' + id + '/amendments', { method: 'POST', body: JSON.stringify({ revision, values, reason }) });
 }
 
 export interface DeliveryNoteListItem {
   _id: string;
+  documentType?: NoteDocumentType;
   referenceNumber?: string;
   customerName: string;
   deliveredAt: string;
@@ -4869,15 +4873,15 @@ export interface DeliveryNoteListItem {
   instruction?: { instructions?: string; items?: DeliveryNoteListItem["items"] };
   items?: Array<{ itemId: string; description: string; partNumber?: string; unit?: string; expectedQuantity: number; quantity?: number; reason?: string }>;
 }
-export async function searchDeliveryCustomerJobs(customerId: string, search: string): Promise<{ jobs: Array<{ _id: string; jobNumber: string; statusName: string }> }> {
+export async function searchDeliveryCustomerJobs(customerId: string, search: string, documentType: NoteDocumentType = 'delivery'): Promise<{ jobs: Array<{ _id: string; jobNumber: string; statusName: string }> }> {
   const query = new URLSearchParams({ customerId, search });
-  return apiRequest(`/api/delivery-notes/customer-jobs?${query.toString()}`);
+  return apiRequest(`${noteApiPath(documentType)}/customer-jobs?${query.toString()}`);
 }
-export async function getDeliveryNote(id: string): Promise<{deliveryNote:DeliveryNoteListItem}> { return apiRequest(`/api/delivery-notes/${id}`); }
-export async function saveDeliveryDraft(id: string | undefined, body: Record<string, unknown>): Promise<{deliveryNote:DeliveryNoteListItem}> {return apiRequest(id?`/api/delivery-notes/${id}/draft`:'/api/delivery-notes/drafts',{method:id?'PUT':'POST',body:JSON.stringify(body)});}
-export async function assignDeliveryNote(id:string,body:Record<string,unknown>):Promise<{deliveryNote:DeliveryNoteListItem}>{return apiRequest(`/api/delivery-notes/${id}/assign`,{method:'POST',body:JSON.stringify(body)});}
-export async function correctAssignedDelivery(id: string, body: Record<string, unknown>): Promise<{ deliveryNote: DeliveryNoteListItem }> {
-  return apiRequest(`/api/delivery-notes/${id}/instruction`, { method: 'PUT', body: JSON.stringify(body) });
+export async function getDeliveryNote(id: string, documentType: NoteDocumentType = 'delivery'): Promise<{deliveryNote:DeliveryNoteListItem}> { return apiRequest(`${noteApiPath(documentType)}/${id}`); }
+export async function saveDeliveryDraft(id: string | undefined, body: Record<string, unknown>, documentType: NoteDocumentType = 'delivery'): Promise<{deliveryNote:DeliveryNoteListItem}> {return apiRequest(id?`${noteApiPath(documentType)}/${id}/draft`:`${noteApiPath(documentType)}/drafts`,{method:id?'PUT':'POST',body:JSON.stringify(body)});}
+export async function assignDeliveryNote(id:string,body:Record<string,unknown>, documentType: NoteDocumentType = 'delivery'):Promise<{deliveryNote:DeliveryNoteListItem}>{return apiRequest(`${noteApiPath(documentType)}/${id}/assign`,{method:'POST',body:JSON.stringify(body)});}
+export async function correctAssignedDelivery(id: string, body: Record<string, unknown>, documentType: NoteDocumentType = 'delivery'): Promise<{ deliveryNote: DeliveryNoteListItem }> {
+  return apiRequest(`${noteApiPath(documentType)}/${id}/instruction`, { method: 'PUT', body: JSON.stringify(body) });
 }
 
 export async function listDeliveryNotes(params?: {
@@ -4889,7 +4893,7 @@ export async function listDeliveryNotes(params?: {
   status?: 'outstanding' | 'completed' | 'any';
   outcome?: string;
   technician?: string;
-}): Promise<{ deliveryNotes: DeliveryNoteListItem[]; pagination?: { total: number; page: number; pages: number } }> {
+}, documentType: NoteDocumentType = 'delivery'): Promise<{ deliveryNotes: DeliveryNoteListItem[]; pagination?: { total: number; page: number; pages: number } }> {
   const search = new URLSearchParams();
   if (params?.search) search.set('search', params.search);
   if (params?.from) search.set('from', params.from);
@@ -4900,26 +4904,26 @@ export async function listDeliveryNotes(params?: {
   if (params?.outcome) search.set('outcome', params.outcome);
   if (params?.technician) search.set('technician', params.technician);
   const qs = search.toString();
-  return apiRequest(`/api/delivery-notes${qs ? `?${qs}` : ''}`);
+  return apiRequest(`${noteApiPath(documentType)}${qs ? `?${qs}` : ''}`);
 }
 
-export async function archiveDeliveryNote(id: string): Promise<void> {
-  await apiRequest(`/api/delivery-notes/${id}/office-archive`, { method: 'POST' });
+export async function archiveDeliveryNote(id: string, documentType: NoteDocumentType = 'delivery'): Promise<void> {
+  await apiRequest(`${noteApiPath(documentType)}/${id}/office-archive`, { method: 'POST' });
 }
 
-export async function restoreDeliveryNote(id: string): Promise<void> {
-  await apiRequest(`/api/delivery-notes/${id}/office-restore`, { method: 'POST' });
+export async function restoreDeliveryNote(id: string, documentType: NoteDocumentType = 'delivery'): Promise<void> {
+  await apiRequest(`${noteApiPath(documentType)}/${id}/office-restore`, { method: 'POST' });
 }
 
-export async function openDeliveryNotePrint(id: string): Promise<void> {
+export async function openDeliveryNotePrint(id: string, documentType: NoteDocumentType = 'delivery'): Promise<void> {
   const token = getAuthToken();
   await openReportDocument({
-    blockedMessage: 'Allow pop-ups to open the delivery note',
+    blockedMessage: `Allow pop-ups to open the ${noteDocuments[documentType].label.toLowerCase()}`,
     loadHtml: async () => {
-      const response = await fetch(`${apiBase()}/api/delivery-notes/${id}/print`, {
+      const response = await fetch(`${apiBase()}${noteApiPath(documentType)}/${id}/print`, {
         headers: token ? { Authorization: `Bearer ${token}` } : {},
       });
-      if (!response.ok) throw new Error('The delivery note could not be opened');
+      if (!response.ok) throw new Error(`The ${noteDocuments[documentType].label.toLowerCase()} could not be opened`);
       return response.text();
     },
   });

@@ -11,6 +11,7 @@ export interface TechnicianActivityRow {
   lastSubmission: { at: string; reportNumber?: string } | null;
   lastWorkEvent: { receivedAt: string; deviceTime: string; action: string; subjectType: string } | null;
   deliveryAssigned: number; deliveryCompleted: number; lastDeliveryAt: string | null;
+  documentNotes?: Array<{documentType:'delivery'|'collection'|'return';label:string;assigned:number;completed:number;lastCompletedAt:string|null;legacyCount:number;lastLegacyReceivedAt:string|null}>;
   legacyDeliveryCount: number; lastLegacyDeliveryReceivedAt: string | null;
   devices: AppDeviceObservation[];
   /** Routine APK compliance only. The technician remains visible and assignable. */
@@ -47,6 +48,10 @@ function observedTime(value: string | null | undefined, referenceAt: string): nu
 /** Use server receipt times for delayed work uploads, with the source named explicitly. */
 export function recordedActivities(row: TechnicianActivityRow, referenceAt: string): RecordedActivity[] {
   const candidates: Array<RecordedActivity | null> = [
+    ...(row.documentNotes || []).filter(n => n.documentType !== 'delivery').flatMap(n => [
+      n.lastCompletedAt ? {at:n.lastCompletedAt,source:n.label + ' completion'} : null,
+      n.lastLegacyReceivedAt ? {at:n.lastLegacyReceivedAt,source:n.label + ' received'} : null,
+    ]),
     row.lastLoginAt ? { at: row.lastLoginAt, source: 'Account login' } : null,
     row.lastAppLoginAt ? { at: row.lastAppLoginAt, source: 'App login' } : null,
     row.lastWorkEvent ? { at: row.lastWorkEvent.receivedAt, source: 'Work event received', detail: `${row.lastWorkEvent.action === 'start' ? 'Started' : 'Finished'} · ${row.lastWorkEvent.subjectType === 'job_assignment' ? 'Job Card' : 'Inspection'}` } : null,

@@ -89,7 +89,7 @@ import {
   isSalesProposalToolPath,
 } from '../features/salesProposalTool/navigation';
 
-type View = 'dashboard' | 'leads' | 'salesLeads' | 'reports' | 'admin' | 'diary' | 'activities' | 'machines' | 'jobCardTemplates' | 'jobCardSubmissions' | 'deliveryNotes' | 'technicianActivity' | 'partsReady' | 'pendingReadings' | 'pendingSalesRequests' | 'techApp' | 'salesProposalTool';
+type View = 'dashboard' | 'leads' | 'salesLeads' | 'reports' | 'admin' | 'diary' | 'activities' | 'machines' | 'jobCardTemplates' | 'jobCardSubmissions' | 'deliveryNotes' | 'collectionNotes' | 'returnNotes' | 'technicianActivity' | 'partsReady' | 'pendingReadings' | 'pendingSalesRequests' | 'techApp' | 'salesProposalTool';
 
 // Shared gutters leave room for fixed actions on wide screens.
 const officePageWidth = 'w-full mx-auto px-4 sm:px-6 lg:px-8 2xl:px-[max(96px,4vw)]';
@@ -133,6 +133,8 @@ export function Dashboard({ view: initialView }: DashboardProps = {}) {
     if (path === '/machines') return 'machines';
     if (path === '/job-card-templates') return 'jobCardTemplates';
     if (path === '/delivery-notes') return 'deliveryNotes';
+    if (path === '/collection-notes') return 'collectionNotes';
+    if (path === '/return-notes') return 'returnNotes';
     if (path === '/technician-activity') return 'technicianActivity';
     if (path === '/job-card-submissions') return 'jobCardSubmissions';
     if (path === '/parts-ready') return 'partsReady';
@@ -160,6 +162,8 @@ export function Dashboard({ view: initialView }: DashboardProps = {}) {
       jobCardTemplates: '/job-card-templates',
       jobCardSubmissions: '/job-card-submissions',
       deliveryNotes: '/delivery-notes',
+      collectionNotes: '/collection-notes',
+      returnNotes: '/return-notes',
       technicianActivity: '/technician-activity',
       partsReady: '/parts-ready',
       pendingReadings: '/pending-machine-readings',
@@ -763,6 +767,7 @@ export function Dashboard({ view: initialView }: DashboardProps = {}) {
   const isJobsActive =
     view === 'leads' ||
     view === 'deliveryNotes' ||
+    view === 'collectionNotes' || view === 'returnNotes' ||
     view === 'technicianActivity' ||
     view === 'jobCardTemplates' ||
     view === 'jobCardSubmissions' ||
@@ -905,16 +910,16 @@ export function Dashboard({ view: initialView }: DashboardProps = {}) {
                           <span>Job Card Templates</span>
                         </Link>
                       )}
-                      {(isSuperAdmin || hasPermission('job_card_submissions.read')) && (
-                        <Link
-                          to="/delivery-notes"
+                      {(isSuperAdmin || hasPermission('job_card_submissions.read')) && (['delivery', 'collection', 'return'] as const).map(documentType => (
+                        <Link key={documentType}
+                          to={`/${documentType}-notes`}
                           onClick={() => setIsJobsMenuExpanded(false)}
-                          className={dropdownItemClass(view === 'deliveryNotes')}
+                          className={dropdownItemClass(view === `${documentType}Notes`)}
                         >
                           <Truck className="w-3.5 h-3.5 shrink-0" />
-                          <span>Delivery Notes</span>
+                          <span>{documentType === 'delivery' ? 'Delivery Notes' : documentType === 'collection' ? 'Collection Notes' : 'Return Notes'}</span>
                         </Link>
-                      )}
+                      ))}
                       {isSuperAdmin && (
                         <Link
                           to="/technician-activity"
@@ -2265,7 +2270,9 @@ export function Dashboard({ view: initialView }: DashboardProps = {}) {
           <JobCardTemplates />
         )}
 
-        {view === 'deliveryNotes' && (isSuperAdmin || hasPermission('job_card_submissions.read')) && <DeliveryNotes management />}
+        {view === 'deliveryNotes' && (isSuperAdmin || hasPermission('job_card_submissions.read')) && <DeliveryNotes key="delivery" management />}
+        {view === 'collectionNotes' && (isSuperAdmin || hasPermission('job_card_submissions.read')) && <DeliveryNotes key="collection" documentType="collection" management />}
+        {view === 'returnNotes' && (isSuperAdmin || hasPermission('job_card_submissions.read')) && <DeliveryNotes key="return" documentType="return" management />}
         {view === 'technicianActivity' && <TechnicianActivity />}
         {view === 'jobCardSubmissions' && (isSuperAdmin || hasPermission('job_card_submissions.read')) && (
           <JobCardSubmissions />

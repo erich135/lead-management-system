@@ -181,6 +181,8 @@ function AppContent() {
           </ProtectedRoute>
         } />
         <Route path="/delivery-notes" element={<ProtectedRoute><Dashboard view="deliveryNotes" /></ProtectedRoute>} />
+        <Route path="/collection-notes" element={<ProtectedRoute><Dashboard view="collectionNotes" /></ProtectedRoute>} />
+        <Route path="/return-notes" element={<ProtectedRoute><Dashboard view="returnNotes" /></ProtectedRoute>} />
         <Route path="/job-card-submissions" element={
           <ProtectedRoute>
             <Dashboard view="jobCardSubmissions" />

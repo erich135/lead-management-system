@@ -1,3 +1,4 @@
+import { type NoteDocumentType } from '../lib/noteDocuments';
 import { useState, useEffect } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { FileText, Eye, Calendar, User, RefreshCw, MapPin, Edit2, X, Save } from 'lucide-react';
@@ -17,8 +18,8 @@ export function JobCardSubmissions() {
   const [machineAssociation, setMachineAssociation] = useState<JobCardMachineAssociation | null>(null);
   const [linkMachine, setLinkMachine] = useState(false);
   const [searchParams, setSearchParams] = useSearchParams();
-  const [view, setView] = useState<'inspections' | 'delivery' | 'jobcards' | 'archived'>('inspections');
-  const [archiveType, setArchiveType] = useState<'all' | 'inspection' | 'delivery' | 'jobcard'>('all');
+  const [view, setView] = useState<'inspections' | 'delivery' | 'collection' | 'return' | 'jobcards' | 'archived'>('inspections');
+  const [archiveType, setArchiveType] = useState<'all' | 'inspection' | 'delivery' | 'collection' | 'return' | 'jobcard'>('all');
   const [search, setSearch] = useState('');
   const [page, setPage] = useState(1);
   const [total, setTotal] = useState(0);
@@ -118,6 +119,8 @@ export function JobCardSubmissions() {
           {([
             ['inspections', 'Inspections'],
             ['delivery', 'Delivery Notes'],
+            ['collection', 'Collection Notes'],
+            ['return', 'Return Notes'],
             ['jobcards', 'Job Card Submissions'],
             ['archived', 'Archived'],
           ] as const).map(([id, label]) => (
@@ -130,14 +133,16 @@ export function JobCardSubmissions() {
               <option value="all">All reports</option>
               <option value="inspection">Inspections</option>
               <option value="delivery">Delivery notes</option>
+              <option value="collection">Collection notes</option>
+              <option value="return">Return notes</option>
               <option value="jobcard">Job cards</option>
             </select>
           </div>
         ) : null}
         {view === 'inspections' ? <InspectionReports /> : null}
         {view === 'archived' && (archiveType === 'all' || archiveType === 'inspection') ? <InspectionReports archived /> : null}
-        {view === 'delivery' ? <DeliveryNotes /> : null}
-        {view === 'archived' && (archiveType === 'all' || archiveType === 'delivery') ? <DeliveryNotes archived /> : null}
+        {(['delivery', 'collection', 'return'] as string[]).includes(view) ? <DeliveryNotes key={view} documentType={view as NoteDocumentType} /> : null}
+        {view === 'archived' && (['delivery', 'collection', 'return'] as const).filter(type => archiveType === 'all' || archiveType === type).map(type => <DeliveryNotes key={type} documentType={type} archived />)}
         {showJobCards ? (
         <>
         <div className="bg-white rounded-[8px] shadow-lg p-6 mb-6">

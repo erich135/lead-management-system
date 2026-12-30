@@ -469,7 +469,7 @@ export function JobCardTemplates() {
           </div>
         </div>
       )}
-      <div className="max-w-[1500px] mx-auto">
+      <div className="mx-auto">
         <div className="bg-white rounded-[8px] shadow-lg p-6 mb-6">
           <h1 className="text-2xl font-bold text-[#383838] mb-2 flex items-center gap-3">
             <ClipboardList className="w-7 h-7 text-[#0969a9]" />
@@ -625,7 +625,7 @@ export function JobCardTemplates() {
                 </h2>
                 <p className="text-sm text-gray-600 mb-4">
                   These are copies or variants based on the standard forms. Assign them from{' '}
-                  <strong>Parts Ready – Job Cards</strong> like the system forms.
+                  <strong>Job Card Allocations</strong> like the system forms.
                 </p>
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                   {customSectionTemplates.map((template) => {
@@ -743,7 +743,7 @@ export function JobCardTemplates() {
               <Lock className="w-5 h-5 text-gray-500 shrink-0 mt-0.5" />
               <p className="text-sm text-gray-600">
                 Standard and custom mobile forms are assigned per job from{' '}
-                <strong>Parts Ready – Job Cards</strong>. Duplicating a form keeps job/machine auto-fill
+                <strong>Job Card Allocations</strong>. Duplicating a form keeps job/machine auto-fill
                 and gives you a separate copy to customise.
               </p>
             </div>

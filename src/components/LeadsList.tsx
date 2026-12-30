@@ -54,6 +54,8 @@ export function LeadsList({ onLeadClick, onCreateNew, statuses, branches, refres
   const isLoadingAllJobsRef = useRef(false); // Ref to track if we're loading all jobs (prevents race conditions)
   const isAllJobsModeRef = useRef(false); // Ref to track if we're in "all jobs" mode (prevents overdue requests from overwriting)
   const preservePageRef = useRef<number | null>(null); // Ref to preserve page number during job updates
+  const [jobsError, setJobsError] = useState('');
+  const requestNumber = useRef(0);
   const [serverPage, setServerPage] = useState(1); // Current page loaded from the server (for Load More)
   const [totalJobs, setTotalJobs] = useState(0); // Total job count returned by the server
   const isInitializedRef = useRef(false); // True after first fetch — lets filter-change effects know they can trigger refetches
@@ -275,18 +277,9 @@ export function LeadsList({ onLeadClick, onCreateNew, statuses, branches, refres
     }
   }, [jobs, searchTerm, statusFilter, branchFilter, admFilter, repCodeFilter, technicianFilter, jobSourceFilter, priorityFilter, overdueJobs, loading, isLoadingJobs]);
 
-  // Handle filter changes in "All Jobs" mode — trigger a server-side refetch
-  // Guard: isInitializedRef.current ensures we don't fire before the initial load completes
   useEffect(() => {
-    if (!priorityFilter.all || !isInitializedRef.current) return;
-    fetchJobsPage(1, true);
-  }, [statusFilter, branchFilter, admFilter, repCodeFilter, technicianFilter, jobSourceFilter]);
-
-  // Trigger fetch when committedSearch changes (user pressed Enter or clicked search icon)
-  useEffect(() => {
-    if (!isInitializedRef.current) return;
-    fetchJobsPage(1, true);
-  }, [committedSearch]);
+    if (priorityFilter.all && isInitializedRef.current) fetchJobsPage(1, true);
+  }, [statusFilter, branchFilter, admFilter, repCodeFilter, technicianFilter, jobSourceFilter, committedSearch]);
 
   /**
    * Fetches a page of jobs from the server using all currently active filters.
@@ -295,6 +288,9 @@ export function LeadsList({ onLeadClick, onCreateNew, statuses, branches, refres
    *                false = append to existing jobs (Load More)
    */
   async function fetchJobsPage(page: number, reset: boolean) {
+    const request = ++requestNumber.current;
+    setJobsError('');
+    if (reset) setIsLoadingJobs(false);
     try {
       if (reset) {
         setLoading(true);
@@ -320,6 +316,7 @@ export function LeadsList({ onLeadClick, onCreateNew, statuses, branches, refres
         includeHidden: showHiddenJobs ? true : undefined,
       });
 
+      if (request !== requestNumber.current) return;
       const newJobs = data.jobs || [];
       const total = data.pagination?.total ?? 0;
 
@@ -343,6 +340,8 @@ export function LeadsList({ onLeadClick, onCreateNew, statuses, branches, refres
         setIsLoadingJobs(false);
       }
     } catch (error) {
+      if (request !== requestNumber.current) return;
+      setJobsError(error instanceof Error ? error.message : 'Check your connection and try again.');
       console.error('Error loading jobs:', error);
       if (reset) {
         setJobs([]);
@@ -862,12 +861,19 @@ export function LeadsList({ onLeadClick, onCreateNew, statuses, branches, refres
               </div>
             </div>
 
+            {priorityFilter.all && (statusFilter.length > 0 || [branchFilter, admFilter, repCodeFilter, technicianFilter, jobSourceFilter].some(value => value !== 'all')) && (
+              <button type="button" className="mb-2 text-sm font-semibold text-ars-primary hover:underline" onClick={() => {
+                setStatusFilter([]); setBranchFilter('all'); setAdmFilter('all'); setRepCodeFilter('all');
+                setTechnicianFilter('all'); setJobSourceFilter('all'); setSearchTerm(''); setCommittedSearch('');
+              }}>Clear filters</button>
+            )}
             {/* Search */}
             <div className="mb-4">
               <label className="block text-[11px] font-medium text-gray-600 mb-1">Search</label>
               <div className="relative flex gap-1">
                 <input
                   type="text"
+                  aria-label="Search jobs"
                   placeholder="Job #, customer, admin..."
                   value={searchTerm}
                   onChange={(e) => setSearchTerm(e.target.value)}
@@ -881,7 +887,7 @@ export function LeadsList({ onLeadClick, onCreateNew, statuses, branches, refres
                 >
                   <Search className="w-4 h-4" />
                 </button>
-                {committedSearch && (
+                {(committedSearch || searchTerm) && (
                   <button
                     onClick={() => { setSearchTerm(''); setCommittedSearch(''); }}
                     className="flex-shrink-0 p-1.5 text-gray-400 hover:text-gray-600 border border-gray-300 rounded-[8px] transition-colors"
@@ -1151,6 +1157,11 @@ export function LeadsList({ onLeadClick, onCreateNew, statuses, branches, refres
                 <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-ars-primary mx-auto mb-4"></div>
                 <p className="text-ars-body">Loading jobs...</p>
               </div>
+            ) : priorityFilter.all && jobsError && !filteredJobs.length ? (
+              <div role="alert" className="rounded-lg border border-red-200 bg-white p-5">
+                <p>Could not load jobs. {jobsError}</p>
+                <button type="button" className="mt-2 font-semibold text-ars-primary" onClick={loadAllJobs}>Retry</button>
+              </div>
             ) : filteredJobs.length === 0 ? (
               <div className="bg-white rounded-2xl border border-gray-200 p-12 text-center">
                 <FileText className="w-16 h-16 text-gray-400 mx-auto mb-4" />
@@ -1208,7 +1219,7 @@ export function LeadsList({ onLeadClick, onCreateNew, statuses, branches, refres
                   )}
                 </div>
 
-                <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+                <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-[repeat(auto-fill,minmax(350px,1fr))] gap-4">
                   {(priorityFilter.all ? filteredJobs : filteredJobs.slice((currentPage - 1) * itemsPerPage, currentPage * itemsPerPage))
                     .map((job, index) => {
                   const overdueInfo = getOverdueInfo(job._id);
@@ -1483,6 +1494,7 @@ export function LeadsList({ onLeadClick, onCreateNew, statuses, branches, refres
                   /* Load More button for All Jobs server-side pagination */
                   filteredJobs.length < totalJobs && (
                     <div className="mt-6 flex justify-center">
+                      {jobsError && <p role="alert" className="mr-3 text-sm text-red-700">Could not load more jobs. {jobsError}</p>}
                       <button
                         onClick={() => fetchJobsPage(serverPage + 1, false)}
                         disabled={isLoadingJobs}

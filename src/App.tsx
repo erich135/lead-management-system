@@ -23,6 +23,15 @@ import { BouwaLoggerLocalApp } from './features/bouwa/pages/BouwaLoggerLocalApp'
 import { BouwaPilotAccessProvider } from './features/bouwa/BouwaPilotAccessContext';
 import { safeInternalPath } from './utils/loginRedirect';
 
+import { listAllowed } from './lib/userAccess';
+
+function OfficeHome() {
+  const { user, loading } = useAuth();
+  if (loading) return null;
+  if (!user) return <Navigate to="/login" replace />;
+  return <Navigate to={listAllowed(user, 'jobs.read') ? '/jobs' : '/dashboard'} replace />;
+}
+
 function ProtectedRoute({ children }: { children: React.ReactNode }) {
   const { user, loading } = useAuth();
   const location = useLocation();
@@ -60,7 +69,7 @@ function PublicRoute({ children }: { children: React.ReactNode }) {
 
   if (!user) return <>{children}</>;
   const next = safeInternalPath(new URLSearchParams(location.search).get('next'));
-  return <Navigate to={next || '/dashboard'} replace />;
+  return next ? <Navigate to={next} replace /> : <OfficeHome />;
 }
 
 function SetPasswordRoute({ children }: { children: React.ReactNode }) {
@@ -235,8 +244,8 @@ function AppContent() {
         } />
         {/* Public QR scan landing — NO auth, NO PublicRoute redirect. */}
         <Route path="/scan/machine/:token" element={<MachineScanPage />} />
-        <Route path="/" element={<Navigate to="/dashboard" replace />} />
-        <Route path="*" element={<Navigate to="/dashboard" replace />} />
+        <Route path="/" element={<OfficeHome />} />
+        <Route path="*" element={<OfficeHome />} />
       </Routes>
 
       {user && !isCustomerProposalPreviewPath(location.pathname) && <ChatWidget />}

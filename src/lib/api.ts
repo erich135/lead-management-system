@@ -272,7 +272,9 @@ async function apiRequest<T>(
     });
   } catch (error) {
     throw new ApiRequestError(
-      error instanceof Error && error.message ? error.message : 'Network request failed',
+      error instanceof Error && error.message && !/^(failed to fetch|network error|load failed)$/i.test(error.message)
+        ? error.message
+        : 'Could not reach ARS. Check your connection. If you were saving, check the record before retrying.',
       { kind: 'transient' },
     );
   }
@@ -311,7 +313,9 @@ async function apiRequest<T>(
     window.dispatchEvent(new Event('ars:access-refresh'));
   }
   if (!response.ok || !data.success) {
-    const errorMessage = data.error?.message || data.message || 'An error occurred';
+    const errorMessage = data.error?.message || data.message ||
+      (response.status === 403 ? 'You do not have permission for this action. Ask your administrator to check access.'
+        : 'ARS could not confirm the result. Check the record before retrying.');
     throw new ApiRequestError(errorMessage, {
       kind: response.ok ? 'malformed' : classifyApiFailure({ status: response.status }),
       status: response.status,
@@ -518,6 +522,7 @@ export interface Job {
   bookings?: Array<{
     bookingId?: string;
     bookingRevision?: string;
+    pending?: boolean;
     action?: 'cancel';
     cancellationReason?: string;
     technicianId?: string;
@@ -761,7 +766,7 @@ export async function getDiaryJobs(params?: {
 /**
  * Creates a new job.
  */
-export async function createJob(jobData: Partial<Job>): Promise<{ job: Job }> {
+export async function createJob(jobData: Partial<Job>): Promise<{ job: Job; newAllocationIds?: string[] }> {
   const canonicalJobData = await canonicalizeJobMachinePayload(jobData);
   return apiRequest('/api/jobs', {
     method: 'POST',
@@ -772,7 +777,7 @@ export async function createJob(jobData: Partial<Job>): Promise<{ job: Job }> {
 /**
  * Updates a job.
  */
-export async function updateJob(id: string, jobData: Partial<Job>): Promise<{ job: Job }> {
+export async function updateJob(id: string, jobData: Partial<Job>): Promise<{ job: Job; newAllocationIds?: string[] }> {
   const canonicalJobData = await canonicalizeJobMachinePayload(jobData);
   return apiRequest(`/api/jobs/${id}`, {
     method: 'PUT',
@@ -4516,7 +4521,7 @@ export interface PartsReadyAssignment {
 }
 
 export interface PartsReadyItem {
-  job: Job & { bookings?: Array<{ technicianId: string; technicianName?: string }> };
+  job: Job & { canAllocate?: boolean; legacyWaiting?: boolean };
   /** First assignment (legacy); prefer `assignments` for multi-template jobs. */
   assignment: PartsReadyAssignment | null;
   /** All active assignments for this job (may include the same template more than once). */
@@ -4530,21 +4535,27 @@ export interface PartsReadyItem {
 }
 
 /**
- * Gets all jobs with status "Parts Ready" and their job card assignment/submission info.
+ * Lists booking requests and assignments, or finds a visible job by number.
  */
-export async function getPartsReadyJobs(): Promise<{
+export async function getPartsReadyJobs(jobNumber = ""): Promise<{
   items: PartsReadyItem[];
   statusId: string | null;
 }> {
   return apiRequest<{ items: PartsReadyItem[]; statusId: string | null }>(
-    '/api/job-card-assignments/parts-ready?queue=allocations'
+    '/api/job-card-assignments/parts-ready?queue=allocations' + (jobNumber ? '&jobNumber=' + encodeURIComponent(jobNumber) : '')
   );
 }
 
 /**
- * Assigns a job card template to a job (job must be Parts Ready).
+ * Records an audited exception for one pending visit.
  */
+export async function markNoCardRequired(params: {jobId: string; bookingId: string; bookingRevision: string; technicianId: string}) {
+  return apiRequest('/api/job-card-assignments/no-card-required', {method:'POST',body:JSON.stringify(params)});
+}
+
 export async function createJobCardAssignment(params: {
+  bookingId?: string;
+  bookingRevision?: string;
   jobId: string;
   templateId: string;
   technicianId: string;

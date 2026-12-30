@@ -33,7 +33,7 @@ export function activityDate(value?: string | null): string {
   return new Intl.DateTimeFormat('en-ZA', { timeZone: 'Africa/Johannesburg', dateStyle: 'medium', timeStyle: 'short' }).format(new Date(value));
 }
 
-export type VersionState = 'current' | 'outdated' | 'unknown';
+export type VersionState = 'current' | 'outdated' | 'mixed' | 'unknown';
 export type ActivitySort = 'name-asc' | 'name-desc' | 'activity-desc' | 'activity-asc' | 'outstanding-desc' | 'outstanding-asc';
 export interface RecordedActivity { at: string; source: string; detail?: string }
 const DAY = 24 * 60 * 60 * 1000;
@@ -63,12 +63,16 @@ export function deviceVersionKnown(device: AppDeviceObservation, referenceAt: st
     !!device.nativeVersion?.trim() && observedTime(device.lastReceivedAt, referenceAt) !== null;
 }
 
-/** Any known older device wins over a newer phone; missing device information never means current. */
+/** Compare each installation to the offered APK. A support login cannot identify the primary phone. */
 export function technicianVersion(row: TechnicianActivityRow, targetBuild: number | null, referenceAt: string) {
   const known = row.devices.filter(d => deviceVersionKnown(d, referenceAt));
   const older = targetBuild ? known.filter(d => d.nativeBuild! < targetBuild) : [];
   const unknown = row.devices.length - known.length;
-  const state: VersionState = older.length ? 'outdated' : targetBuild && known.length && !unknown ? 'current' : 'unknown';
+  let state: VersionState = 'unknown';
+  if (targetBuild && known.length) {
+    if (older.length) state = older.length === known.length ? 'outdated' : 'mixed';
+    else if (!unknown) state = 'current';
+  }
   const versions = [...new Set(known.map(d => `${d.nativeVersion} (${d.nativeBuild})`))];
   return { state, known, older, unknown, versions };
 }
@@ -98,10 +102,12 @@ export function technicianSummary(rows: TechnicianActivityRow[], targetBuild: nu
     const last = recordedActivities(t, referenceAt)[0];
     return !!last && Date.parse(referenceAt) - Date.parse(last.at) <= 7 * DAY;
   };
+  const reports = compliance.map(t => technicianVersion(t, targetBuild, referenceAt));
   return { active: active.length, inactive: rows.length - active.length,
     recentlyActive: active.filter(isRecent).length,
-    needUpdate: compliance.filter(t => technicianVersion(t, targetBuild, referenceAt).state === 'outdated').length,
-    unknown: compliance.filter(t => { const report = technicianVersion(t, targetBuild, referenceAt); return !report.known.length || report.unknown > 0; }).length };
+    needUpdate: reports.filter(r => r.state === 'outdated').length,
+    mixed: reports.filter(r => r.state === 'mixed').length,
+    unknown: reports.filter(r => targetBuild ? r.state === 'unknown' : !r.known.length || r.unknown > 0).length };
 }
 
 export function filterTechnicians(rows: TechnicianActivityRow[], options: {

@@ -602,7 +602,7 @@ export function PendingSalesRequests({ onJobCreated }: PendingSalesRequestsProps
 
       {/* Page header */}
       <div className="border-b border-slate-200/80 bg-white px-4 py-4 sm:px-8 sm:py-5">
-        <div className="mx-auto flex max-w-7xl flex-wrap items-start justify-between gap-3">
+        <div className="mx-auto flex flex-wrap items-start justify-between gap-3">
           <div>
             <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-[#0969a9]">
               Sales · Admin
@@ -635,7 +635,7 @@ export function PendingSalesRequests({ onJobCreated }: PendingSalesRequestsProps
         </div>
       </div>
 
-      <div className="mx-auto flex w-full max-w-7xl min-h-0 flex-1 flex-col gap-0 lg:flex-row lg:gap-6 lg:p-6">
+      <div className="mx-auto flex w-full min-h-0 flex-1 flex-col gap-0 lg:flex-row lg:gap-6 lg:p-6">
         {/* Sidebar */}
         <aside className="shrink-0 border-b border-slate-200 bg-white p-4 lg:w-60 lg:rounded-2xl lg:border lg:shadow-sm">
           <p className="mb-3 px-1 text-[11px] font-bold uppercase tracking-wide text-slate-400">

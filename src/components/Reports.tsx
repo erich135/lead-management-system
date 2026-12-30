@@ -2085,7 +2085,7 @@ export function Reports({ statuses, branches }: ReportsProps) {
 
   return (
     <div className="min-h-screen bg-white">
-      <div className="reports-readable max-w-[1500px] mx-auto px-4 sm:px-6 lg:px-8 py-8 border border-gray-200 rounded-xl">
+      <div className="reports-readable mx-auto px-4 sm:px-6 lg:px-8 py-8 border border-gray-200 rounded-xl">
         {/* Header */}
         <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between mb-6">
           <h2 className="text-2xl font-bold text-ars-heading">Reports & Analytics</h2>

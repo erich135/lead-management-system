@@ -1,3 +1,4 @@
+import { useBookingAllocation } from './bookingAllocation';
 import { FormProblem, describeFailure } from './FormProblem';
 import { useState, useEffect, useRef } from 'react';
 import { useAuth } from '../contexts/AuthContext';
@@ -85,6 +86,7 @@ function normalizeJob(jobData: Job): Job {
 }
 
 export function LeadDetails({ lead: initialLead, statuses, branches, adminCodes = [], onClose, onUpdate }: LeadDetailsProps) {
+  const onBookingsSaved = useBookingAllocation();
   const { user, isAdmin, isSuperAdmin, hasPermission } = useAuth();
   const [loading, setLoading] = useState(false);
   const [isEditing, setIsEditing] = useState(false);
@@ -761,7 +763,7 @@ export function LeadDetails({ lead: initialLead, statuses, branches, adminCodes 
   async function handleSave() {
     setFailure(undefined);
     setValidation(false);
-    const dateLabels: Record<string, string> = {'startDate': 'Start Date', 'dateQuoted': 'Date Quoted', 'registerDate': 'Register Date', 'poDate': 'PO Date', 'invoiceDate': 'Invoice Date', 'dateBooked': 'Date Booked', 'storePackDate': 'Store Pack date'};
+    const dateLabels: Record<string, string> = {'startDate': 'Start Date', 'dateQuoted': 'Date Quoted', 'registerDate': 'Register Date', 'poDate': 'PO Date', 'invoiceDate': 'Invoice Date', 'storePackDate': 'Store Pack date'};
     const badDates = Object.keys(dateLabels).filter(key => invalidDates[key]);
     const dateMessages = badDates.map(key => 'Enter a valid ' + dateLabels[key] + '.');
 
@@ -786,7 +788,6 @@ export function LeadDetails({ lead: initialLead, statuses, branches, adminCodes 
     for (const item of bookingValidationErrors) (errMap[item.clientKey] ||= []).push(item);
     setBookingErrors(errMap);
     // Certain statuses require a corresponding date field to be filled.
-    // An active technician booking requires Date Booked.
     const statusName = typeof job.status === 'object'
       ? (job.status as any)?.name?.trim()
       : statuses.find(s => s._id === (job.status as unknown as string))?.name?.trim();
@@ -811,12 +812,6 @@ export function LeadDetails({ lead: initialLead, statuses, branches, adminCodes 
     }
 
     const bookingsPayload = buildBookingsSavePayload(bookingDrafts);
-    const hasBooking = bookingsPayload.some((b) => b.action !== 'cancel' && Boolean(b.technicianId));
-    if (hasBooking && !job.dateBooked && !badDates.includes('dateBooked')) {
-      badDates.push('dateBooked');
-      validationErrors.push('Please enter the Date Booked before attempting to save');
-    }
-
     setMissing(badDates);
     if (validationErrors.length > 0) {
       setValidation(true);
@@ -838,6 +833,7 @@ export function LeadDetails({ lead: initialLead, statuses, branches, adminCodes 
       delete payload.cancelledBookings;
       delete payload._id;
       delete payload.__v;
+      delete payload.dateBooked; // Legacy import field. Visit dates belong to individual bookings.
       if (payload.techBooked && typeof payload.techBooked === 'object') {
         payload.techBooked = payload.techBooked._id;
       }
@@ -884,7 +880,7 @@ export function LeadDetails({ lead: initialLead, statuses, branches, adminCodes 
         }));
       }
       // Explicitly handle date fields - ensure undefined/null dates are sent as null to clear them
-      const dateFields = ['startDate', 'registerDate', 'dateBooked', 'dateQuoted', 'poDate', 'invoiceDate'];
+      const dateFields = ['startDate', 'registerDate', 'dateQuoted', 'poDate', 'invoiceDate'];
       dateFields.forEach(field => {
         if (payload[field] === undefined || payload[field] === null || payload[field] === '') {
           payload[field] = null;
@@ -935,7 +931,6 @@ export function LeadDetails({ lead: initialLead, statuses, branches, adminCodes 
           'dateQuoted',
           'startDate',
           'registerDate',
-          'dateBooked',
         ];
 
         const toComparable = (value: any) => {
@@ -982,7 +977,11 @@ export function LeadDetails({ lead: initialLead, statuses, branches, adminCodes 
         payload = repPayload;
       }
 
+      const replaced = (payload.bookings || []).some((b: any) => b.bookingId && b.action !== 'cancel' &&
+        originalJobBeforeEdit?.bookings?.some(old => old.bookingId === b.bookingId && old.technicianId !== b.technicianId));
+      if (replaced && !window.confirm('Changing the booked technician leaves existing forms with the original technician. Check outstanding forms before allocating again. Save the booking change?')) return;
       const response = await updateJob(job._id, payload);
+      if (response?.job && response.newAllocationIds?.length) onBookingsSaved?.(response.job,response.newAllocationIds);
       
       // Update local job state with the response which includes bookings
       if (response?.job) {
@@ -1892,21 +1891,6 @@ export function LeadDetails({ lead: initialLead, statuses, branches, adminCodes 
                   ) : (
                     <div className="px-4 py-3 bg-gray-50 rounded-[8px]">
                       <span className="text-ars-heading text-[15px]">{formatDate(job.registerDate)}</span>
-                    </div>
-                  )}
-                </div>
-
-                <div>
-                  <label className="block text-[14px] font-semibold text-slate-900 mb-2">Date Booked</label>
-                  {isEditing ? (
-                    <SmartDateInput {...dateProps('dateBooked')}
-                      value={job.dateBooked ? (typeof job.dateBooked === 'string' ? job.dateBooked.split('T')[0] : new Date(job.dateBooked).toISOString().split('T')[0]) : ''}
-                      onChange={(e) => setJob({ ...job, dateBooked: e.target.value ? new Date(e.target.value).toISOString() : undefined })}
-                      style={{ fontSize: '15px' }} className="w-full px-4 py-3 border border-gray-300 rounded-[8px] focus:ring-2 focus:ring-ars-primary focus:border-transparent"
-                    />
-                  ) : (
-                    <div className="px-4 py-3 bg-gray-50 rounded-[8px]">
-                      <span className="text-ars-heading text-[15px]">{formatDate(job.dateBooked)}</span>
                     </div>
                   )}
                 </div>

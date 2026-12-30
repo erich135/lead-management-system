@@ -1,3 +1,4 @@
+import { useBookingAllocation } from './bookingAllocation';
 import { applyFromDateChange, applyToDateChange, createEmptyBookingDraft, buildBookingsSavePayload,
   validateBookingDrafts, isBookingDraftCompletelyEmpty, type BookingDraft, type BookingValidationError } from '../utils/bookingForm';
 import { FormProblem, describeFailure } from './FormProblem';
@@ -37,6 +38,7 @@ interface LeadFormProps {
  * Uses the new API structure with proper types and error handling.
  */
 export function LeadForm({ statuses, branches: allBranches, onClose, onSaved, onJobCreated, inspectionFollowUp }: LeadFormProps) {
+  const onBookingsSaved = useBookingAllocation();
   const { user, isSuperAdmin, hasPermission } = useAuth();
   const mayBook = isSuperAdmin || (user?.role?.name?.toLowerCase() !== 'rep' && hasPermission('jobs.update'));
   const [rows, setRows] = useState<BookingDraft[]>(() => [createEmptyBookingDraft()]);
@@ -612,6 +614,7 @@ export function LeadForm({ statuses, branches: allBranches, onClose, onSaved, on
         }
       }
       onSaved();
+      if (response.job && response.newAllocationIds?.length) onBookingsSaved?.(response.job,response.newAllocationIds);
       
       // If onJobCreated callback is provided, call it with the created job
       if (onJobCreated && response.job) {

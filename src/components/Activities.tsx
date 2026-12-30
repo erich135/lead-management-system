@@ -253,7 +253,7 @@ export function Activities() {
 
   return (
     <div className="min-h-screen bg-white">
-      <div className="max-w-[1500px] mx-auto px-4 sm:px-6 lg:px-8 py-8 border border-gray-200 rounded-xl">
+      <div className="mx-auto px-4 sm:px-6 lg:px-8 py-8 border border-gray-200 rounded-xl">
         {/* Header */}
         <div className="flex items-center justify-between mb-6">
           <h3 className="text-2xl font-bold text-ars-heading flex items-center gap-2">

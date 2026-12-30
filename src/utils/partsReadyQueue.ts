@@ -16,7 +16,7 @@ export interface PartsReadyQueueJob {
   cashCustomer?: string;
   customer?: { name?: string } | string | null;
   branch?: { _id?: string; name?: string } | string | null;
-  bookings?: Array<{ technicianId?: string; technicianName?: string }>;
+  bookings?: Array<{ pending?: boolean; technicianId?: string; technicianName?: string }>;
 }
 
 export interface PartsReadyQueueItem {
@@ -175,7 +175,9 @@ export function filterAndSortPartsReady<T extends PartsReadyQueueItem>(
     const formsToTest = forms.length > 0 ? forms : [undefined];
     return formsToTest.some(
       (form) =>
-        assignmentMatchesTechnician(form, filters.technicianId) &&
+        (!form && item.job.bookings?.some(b=>b.pending) && filters.technicianId
+          ? item.job.bookings.some(b=>b.pending && b.technicianId===filters.technicianId)
+          : assignmentMatchesTechnician(form, filters.technicianId)) &&
         assignmentMatchesStatus(form, filters.status),
     );
   });

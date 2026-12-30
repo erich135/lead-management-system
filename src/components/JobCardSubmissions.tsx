@@ -113,7 +113,7 @@ export function JobCardSubmissions() {
 
   return (
     <div className="min-h-screen bg-gradient-to-br from-slate-50 to-slate-100 p-4 md:p-8">
-      <div className="max-w-[1500px] mx-auto">
+      <div className="mx-auto">
         <div className="mb-4 flex flex-wrap gap-2">
           {([
             ['inspections', 'Inspections'],

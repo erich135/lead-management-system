@@ -1103,7 +1103,7 @@ export function Machines() {
   const SHOW_DEDUP_TOOL = false;
 
   return (
-    <div className="p-6 max-w-7xl mx-auto">
+    <div className="py-6 mx-auto">
       {/* Header */}
       <div className="mb-6">
         <div className="flex items-center justify-between">

@@ -1,4 +1,4 @@
-import { LayoutDashboard, FileText, BarChart3, Calendar, Users, Menu, X, Bell, LogOut, Clock, Cog, Briefcase, Smartphone, ScanLine, ClipboardList, Gauge, Truck } from 'lucide-react';
+import { FileText, BarChart3, Calendar, Users, Menu, X, Bell, LogOut, Clock, Cog, Briefcase, Smartphone, ScanLine, ClipboardList, Gauge, Truck } from 'lucide-react';
 import { useState } from 'react';
 import { Link, useLocation } from 'react-router-dom';
 import { canOpenAccess, salesReadDenied, listAllowed } from '../lib/userAccess';
@@ -78,10 +78,9 @@ export function MobileNavigation({
   const jobsVisible = listAllowed(user,'jobs.read');
   const machinesVisible = listAllowed(user,'machines.read');
   const navItems = [
-    { id: 'dashboard' as View, label: 'Dashboard', icon: LayoutDashboard, path: '/dashboard' },
-    ...(jobsVisible ? [{ id: 'leads' as View, label: 'Jobs', icon: FileText, path: '/jobs' }] : []),
-    ...(canViewSalesLeads ? [{ id: 'salesLeads' as View, label: 'Leads', icon: Briefcase, path: '/sales-leads' }] : []),
+    ...(jobsVisible ? [{ id: 'leads' as View, label: 'All Jobs', icon: FileText, path: '/jobs' }] : []),
     ...(canViewReports ? [{ id: 'reports' as View, label: 'Reports', icon: BarChart3, path: '/reports' }] : []),
+    ...(canViewSalesLeads ? [{ id: 'salesLeads' as View, label: 'Leads', icon: Briefcase, path: '/sales-leads' }] : []),
     { id: 'diary' as View, label: 'Diary', icon: Calendar, path: '/diary' },
   ];
 

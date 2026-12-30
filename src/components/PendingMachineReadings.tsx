@@ -158,7 +158,7 @@ export function PendingMachineReadings() {
   };
 
   return (
-    <div className="p-4 md:p-6 max-w-6xl mx-auto">
+    <div className="py-4 md:py-6 mx-auto">
       <div className="flex items-center justify-between mb-4">
         <div>
           <h1 className="text-2xl font-semibold text-slate-800">Machine Reading Submissions</h1>

@@ -27,7 +27,7 @@ test('seven-day summary includes the exact boundary, excludes future events, ina
     row('audit only', {lastAuditAt:now,devices:[device(21)]}),
     row('inactive', {active:false,lastLoginAt:now,devices:[device(20)]}),
   ];
-  assert.deepEqual(technicianSummary(rows,21,now),{active:4,inactive:1,recentlyActive:1,needUpdate:0,unknown:3});
+  assert.deepEqual(technicianSummary(rows,21,now),{active:4,inactive:1,recentlyActive:1,needUpdate:0,mixed:0,unknown:3});
 });
 test('latest relevant activity retains its source; delayed work uses receipt time and leaves device time intact', () => {
   const t=row('work',{lastLoginAt:'2026-10-25T00:00:00Z',lastAuditAt:'2026-10-29T09:59:00Z',
@@ -57,11 +57,14 @@ test('native build wins over OTA identity; unknown is never counted as outdated'
 test('a recent current device cannot hide another old/stale phone or a known incomplete device', () => {
   const mixed=row('two phones',{devices:[device(21),device(20,'2026-09-01T00:00:00Z')]});
   const partial=row('partial',{devices:[device(21),device(null)]});
-  assert.equal(technicianVersion(mixed,21,now).state,'outdated');
+  assert.equal(technicianVersion(mixed,21,now).state,'mixed');
   assert.equal(technicianVersion(mixed,21,now).older.length,1);
   assert.equal(technicianVersion(mixed,21,now).known.length,2);
   assert.equal(technicianVersion(partial,21,now).state,'unknown');
-  assert.equal(technicianSummary([mixed,partial],21,now).needUpdate,1);
+  const summary = technicianSummary([mixed,partial],21,now);
+  assert.equal(summary.needUpdate,0);
+  assert.equal(summary.mixed,1);
+  assert.equal(summary.unknown,1);
 });
 test('last reporting contact is separate from activity and uses the 24-hour boundary without online claims', () => {
   assert.deepEqual(reportingContact(row('none',{lastLoginAt:now}),now),{at:null,status:'No report'});
@@ -106,4 +109,23 @@ test('missing release metadata never implies build 21 or confirmed outdated', ()
   assert.equal(technicianVersion(t,null,now).state,'unknown');
   assert.equal(technicianSummary([t],null,now).needUpdate,0);
   assert.equal(technicianSummary([t],null,now).unknown,0,'native value remains known even if comparison target is unavailable');
+});
+
+test('both phones stay visible across a change in the published build', () => {
+  const phone = (build:number) => ({...device(build),nativeVersion:'1.0.8'});
+  const support = row('support',{devices:[phone(38),phone(37)]});
+  const previous = row('previous',{devices:[phone(31),phone(37)]});
+  const options = {query:'', active:'active', sort:'name-asc', referenceAt:now, targetBuild:38} as const;
+  assert.equal(technicianVersion(support,37,now).state,'current');
+  assert.equal(technicianVersion(previous,37,now).state,'mixed');
+  assert.equal(technicianVersion(previous,38,now).state,'outdated');
+  assert.equal(technicianVersion(support,38,now).state,'mixed');
+  assert.equal(technicianVersion(support,null,now).state,'unknown');
+  assert.equal(technicianVersion(row('two',{devices:[phone(38),phone(38)]}),38,now).state,'current');
+  const rows = [support, previous];
+  assert.deepEqual(filterTechnicians(rows,{...options,version:'mixed'}).map(t=>t.id),[support.id]);
+  assert.deepEqual(filterTechnicians(rows,{...options,version:'outdated'}).map(t=>t.id),[previous.id]);
+  const totals=technicianSummary([...rows,{...support,active:false},{...support,complianceExcluded:true}],38,now);
+  assert.equal(totals.mixed,1);
+  assert.equal(totals.needUpdate,1);
 });

@@ -1,5 +1,5 @@
 import { useState, useEffect, useMemo } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useLocation, useNavigate } from 'react-router-dom';
 import {
   ClipboardList,
   Bell,
@@ -10,7 +10,7 @@ import {
   FileCheck,
 } from 'lucide-react';
 import {
-  getPartsReadyJobs, withdrawJobCardAssignment, type PartsReadyAssignment,
+  getPartsReadyJobs, markNoCardRequired, withdrawJobCardAssignment, type PartsReadyAssignment,
   getJobCardTemplates,
   getTechnicians,
   getBranches,
@@ -51,7 +51,7 @@ function formatDate(d: string | undefined): string {
 }
 
 /**
- * Parts Ready – Job Cards queue.
+ * Job Card Allocations queue.
  * Shows jobs awaiting allocation and outstanding work. Admins can assign one or more job card
  * templates per job (including the same template again), notify technicians, and
  * track start/submit status per assignment.
@@ -59,6 +59,10 @@ function formatDate(d: string | undefined): string {
 export function PartsReadyJobCards() {
   const { hasPermission, isSuperAdmin } = useAuth();
   const navigate = useNavigate();
+  const location = useLocation();
+  const [manual,setManual] = useState(false);
+  const [number,setNumber] = useState('');
+  const [bookingId,setBookingId] = useState('');
   const [items, setItems] = useState<PartsReadyItem[]>([]);
   const [templates, setTemplates] = useState<JobCardTemplate[]>([]);
   const [loading, setLoading] = useState(true);
@@ -89,7 +93,7 @@ export function PartsReadyJobCards() {
   const canManage = isSuperAdmin || hasPermission('job_card_templates.read');
 
   /**
-   * Loads Parts Ready jobs and job card templates.
+   * Loads job card allocations and job card templates.
    */
   const load = async () => {
     setLoading(true);
@@ -106,7 +110,7 @@ export function PartsReadyJobCards() {
       setTechnicians(techRes.technicians || []);
       setBranches(branchRes.branches || []);
     } catch (err: any) {
-      setError(err.message || 'Failed to load Parts Ready jobs');
+      setError(err.message || 'Failed to load job card allocations');
       setItems([]);
     } finally {
       setLoading(false);
@@ -120,11 +124,47 @@ export function PartsReadyJobCards() {
   /**
    * Opens the assign-template modal for a job.
    */
-  const openAssign = (job: PartsReadyItem['job']) => {
+  const openAssign = (job: PartsReadyItem['job'], id = '') => {
+    setError(null);
     setAssigningJob(job);
-    setSelectedTemplateId(templates[0]?._id ?? '');
-    const firstBooking = job.bookings?.[0];
-    setSelectedTechnicianId(firstBooking?.technicianId ?? technicians[0]?._id ?? '');
+    setSelectedTemplateId('');
+    setBookingId(id);
+    setSelectedTechnicianId(job.bookings?.find(b=>b.bookingId === id)?.technicianId || '');
+  };
+  const visit = assigningJob?.bookings?.find(b=>b.bookingId === bookingId && b.pending);
+  useEffect(()=>{
+    const id = location.state?.allocateBooking;
+    if (!id || loading || error) return;
+    const item = items.find(i=>i.job.bookings?.some(b=>b.pending && b.bookingId===id));
+    setQueueTab('awaiting');
+    navigate('/parts-ready',{replace:true,state:null});
+    if (item) openAssign(item.job,id);
+    else setError('This booking is no longer waiting or is outside your access. Refresh to check.');
+  },[location.state,items,loading,error]);
+
+  const findJob = async () => {
+    if (!number.trim() || busy) return;
+    setBusy(true); setError(null);
+    try {
+      const {items:matches} = await getPartsReadyJobs(number.trim());
+      if (matches.length !== 1) return setError(matches.length ? 'Multiple jobs match. Check the full job number.' : 'No open job found. Check the job number and your branch access.');
+      const job = matches[0].job;
+      const pending = job.bookings?.filter(b=>b.pending) || [];
+      openAssign(job,pending.length===1 ? pending[0].bookingId : '');
+      setNumber(''); setManual(false);
+    } catch(e) {setError(e instanceof Error ? e.message : 'Could not find this job.');}
+    finally {setBusy(false);}
+  };
+  const dismiss = async (job:PartsReadyItem['job'])=>{
+    const b=job.bookings?.[0];
+    if (busy || !b?.pending || !b.bookingId || !b.bookingRevision || !b.technicianId ||
+        !window.confirm('No job card required for '+job.jobNumber+' · '+b.technicianName+' on '+formatDate(b.startDate)+'? This records your decision. The booking and existing forms stay in place.')) return;
+    setBusy(true);
+    try {
+      await markNoCardRequired({jobId:job._id,bookingId:b.bookingId,technicianId:b.technicianId,bookingRevision:b.bookingRevision});
+      await load();
+    } catch(e) {setError(e instanceof Error ? e.message : 'Refresh to check this booking.');}
+    finally {setBusy(false);}
   };
 
   /**
@@ -132,9 +172,11 @@ export function PartsReadyJobCards() {
    */
   const handleAssign = async () => {
     const jobId = (assigningJob as { _id?: string })?._id;
-    if (!jobId || !selectedTemplateId || !selectedTechnicianId) return;
+    if (busy || !jobId || !selectedTemplateId || !selectedTechnicianId || (bookingId && !visit)) return;
+    setBusy(true); setError(null);
     try {
       await createJobCardAssignment({
+        bookingId: visit?.bookingId, bookingRevision: visit?.bookingRevision,
         jobId,
         templateId: selectedTemplateId,
         technicianId: selectedTechnicianId,
@@ -147,7 +189,7 @@ export function PartsReadyJobCards() {
       if (err instanceof ApiRequestError && err.status === 409 && err.message === 'This job card template is retired and should no longer be used for new jobs.') {
         setError(null); setRetirementError(null); setRetiredTemplate(true);
       } else setError(err.message || 'Failed to assign template');
-    }
+    } finally {setBusy(false);}
   };
 
   /**
@@ -200,9 +242,20 @@ export function PartsReadyJobCards() {
   /**
    * Search and filters still keep a matching job whole. The tab then keeps each assignment row.
    */
+  const waitingCount = items.reduce((count, {job}) =>
+    count + (job.legacyWaiting ? 1 : 0) + (job.bookings?.filter(b => b.pending).length || 0), 0);
   const visibleItems = useMemo(
-    () => filterAndSortPartsReady(items, filters),
-    [items, filters],
+    () => {
+      if(queueTab!=='awaiting') return filterAndSortPartsReady(items,filters);
+      const waiting: PartsReadyItem[] = [];
+      for(const {job} of items) {
+        const pending = job.bookings?.filter(b=>b.pending) || [];
+        for(const b of pending) waiting.push({job:{...job,bookings:[b]},assignment:null,assignments:[],submission:null});
+        if(job.legacyWaiting) waiting.push({job,assignment:null,assignments:[],submission:null});
+      }
+      return filterAndSortPartsReady(waiting,filters);
+    },
+    [items, filters,queueTab],
   );
   const filtersActive =
     filters.search.trim() !== '' ||
@@ -253,17 +306,20 @@ export function PartsReadyJobCards() {
   }
 
   return (
-    <div className="p-6 max-w-7xl mx-auto">
+    <div className="py-6 mx-auto">
       <div className="flex flex-wrap items-center justify-between gap-4 mb-6">
         <div>
           <h1 className="text-2xl font-bold text-gray-900 flex items-center gap-2">
             <ClipboardList className="w-7 h-7 text-amber-500" />
-            Parts Ready – Job Cards
+            Job Card Allocations
           </h1>
           <p className="text-gray-600 mt-1">
-            Assign forms when parts are ready. Outstanding forms stay until submitted, unassigned, invoiced or cancelled. Record notified sends no message.
+            New bookings go to <button type="button" className="font-semibold text-ars-primary underline" onClick={()=>{
+              setQueueTab('awaiting'); setFilters(EMPTY_PARTS_READY_FILTERS);
+            }}>Awaiting allocation ({waitingCount})</button>. Outstanding shows forms already assigned to technicians.
           </p>
         </div>
+        {canManage && <button className="rounded-lg bg-amber-400 px-4 py-2 font-semibold" onClick={()=>setManual(!manual)}>+ Allocate Job Card</button>}
         <button
           type="button"
           onClick={load}
@@ -274,6 +330,11 @@ export function PartsReadyJobCards() {
         </button>
       </div>
 
+      {manual && <form className="mb-4 flex flex-wrap items-center gap-3" onSubmit={e=>{e.preventDefault();void findJob();}}>
+        <label>Job number <input autoFocus className="rounded-lg border p-2" required maxLength={80} value={number} onChange={e=>setNumber(e.target.value)} placeholder="Full job number"/></label>
+        <button className="rounded-lg bg-ars-primary px-4 py-2 text-white" disabled={busy || !number.trim()}>Find job</button>
+        <button type="button" onClick={()=>setManual(false)}>Cancel</button>
+      </form>}
       <div className="mb-4 flex flex-wrap items-end gap-2">
         <input
           value={filters.search}
@@ -354,13 +415,13 @@ export function PartsReadyJobCards() {
           Clear filters
         </button>
         <span className="pb-2 text-xs text-gray-500">
-          {jobsOnTab} of {items.length} jobs
+          {jobsOnTab} {queueTab === 'awaiting' ? 'waiting' : 'jobs'}
         </span>
       </div>
 
-      <div className="mb-4 flex gap-2 border-b border-gray-200" role="tablist" aria-label="Parts Ready job cards">
+      <div className="mb-4 flex flex-wrap gap-2 border-b border-gray-200" role="tablist" aria-label="Job Card Allocations">
         {([
-          ['outstanding', 'Outstanding'], ['awaiting','Awaiting allocation'],
+          ['outstanding', 'Outstanding'], ['awaiting','Awaiting allocation (' + waitingCount + ')'],
           ['submitted', 'Submitted'],
         ] as const).map(([tab, label]) => (
           <button
@@ -383,7 +444,7 @@ export function PartsReadyJobCards() {
         ))}
       </div>
 
-      {error && (
+      {error && !assigningJob && (
         <div className="mb-4 p-4 rounded-lg bg-red-50 border border-red-200 text-red-800 text-sm">
           {error}
         </div>
@@ -404,15 +465,19 @@ export function PartsReadyJobCards() {
             const id=String(job._id||job.id);
             const status=job.status?.name||'';
             const latest=Math.max(0,...forms.map(a=>Date.parse(a.assignedAt)||0));
-            return <tbody key={id} className="border-t">
+            const booking = queueTab==='awaiting' ? job.bookings?.[0] : null;
+            return <tbody key={booking?.bookingId || id} className="border-t">
               <tr>
                 <td className="p-3"><button className="text-amber-700 underline" onClick={()=>navigate('/jobs?job='+id)}>{job.jobNumber}</button></td>
                 <td className="p-3">{customerName(job)}</td><td>{status}</td>
-                <td>{Array.from(new Set(forms.map(a=>a.technician?.name).filter(Boolean))).join(', ')||technicianNames(job)}</td>
+                <td>{Array.from(new Set(forms.map(a=>a.technician?.name).filter(Boolean))).join(', ')||technicianNames(job)}{booking && <div className="text-xs text-gray-600">{formatDate(booking.startDate)} – {formatDate(booking.endDate)}</div>}</td>
                 <td className="p-3">{formatDate(job.createdAt||job.startDate)}</td>
                 <td className="p-3">{latest?formatDate(new Date(latest).toISOString()):'-'}</td>
                 <td>{forms.length?<button className="p-2 text-blue-800 underline" aria-expanded={expanded===id} onClick={()=>setExpanded(expanded===id?'':id)}>{expanded===id?'Hide':'Show'} ({forms.length})</button>:'None'}</td>
-                <td>{canManage&&status.trim().toLowerCase()==='parts ready'&&<button className="flex items-center p-2 text-amber-700" onClick={()=>openAssign(job)}><Plus size={14}/>Assign</button>}</td>
+                <td>{canManage && job.canAllocate && <div className="flex flex-wrap items-center gap-2">
+                  <button disabled={busy} className="flex items-center p-2 text-amber-700" onClick={()=>openAssign(job,booking?.bookingId)}><Plus size={14}/>Assign</button>
+                  {booking?.pending && <button disabled={busy} className="rounded border px-2 py-1 text-xs" onClick={()=>dismiss(job)}>No Job Card Required</button>}
+                </div>}</td>
               </tr>
               {expanded===id&&forms.map(assignment=>{
                 const submission=assignment.submission;
@@ -464,22 +529,28 @@ export function PartsReadyJobCards() {
       {/* Assign template modal */}
       {assigningJob && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50">
-          <div className="bg-white rounded-xl shadow-xl max-w-md w-full p-6">
+          <div className="bg-white rounded-xl shadow-xl max-w-md w-full p-6 max-h-[90vh] overflow-y-auto">
             <div className="flex items-center justify-between mb-4">
-              <h2 className="text-lg font-semibold text-gray-900">Assign job card</h2>
+              <h2 className="text-lg font-semibold text-gray-900">Assign job card · {assigningJob.jobNumber}</h2>
               <button
                 type="button"
-                onClick={() => setAssigningJob(null)}
+                disabled={busy} onClick={() => setAssigningJob(null)}
                 className="p-1 rounded hover:bg-gray-100"
               >
                 <X className="w-5 h-5" />
               </button>
             </div>
-            <p className="text-sm text-gray-600 mb-4">
-              Select the form and technician. You can assign multiple forms to the same job,
-              including the same form more than once. The technician will see each assignment in
-              the mobile app.
-            </p>
+            <p className="mb-4 text-sm">{customerName(assigningJob)}</p>
+            {error && <p role="alert" className="mb-3 text-red-700">{error}</p>}
+            {assigningJob.bookings?.some(b=>b.pending) && <label className="block text-sm font-medium">Booking
+              <select value={bookingId} className="mb-4 w-full rounded-lg border p-2" onChange={e=>{
+                setBookingId(e.target.value);
+                setSelectedTechnicianId(assigningJob.bookings?.find(b=>b.bookingId===e.target.value)?.technicianId || '');
+              }}>
+                <option value="">Additional form without a booking</option>
+                {assigningJob.bookings.filter(b=>b.pending).map(b=><option key={b.bookingId} value={b.bookingId}>{b.technicianName} · {formatDate(b.startDate)} – {formatDate(b.endDate)}</option>)}
+              </select>
+            </label>}
             <label className="block text-sm font-medium text-gray-700 mb-2">Form</label>
             <select
               value={selectedTemplateId}
@@ -495,10 +566,12 @@ export function PartsReadyJobCards() {
             </select>
             <label className="block text-sm font-medium text-gray-700 mb-2">Technician</label>
             <select
+              disabled={!!bookingId}
               value={selectedTechnicianId}
               onChange={(e) => setSelectedTechnicianId(e.target.value)}
               className="w-full px-3 py-2 border border-gray-300 rounded-lg text-sm mb-4"
             >
+              <option value="">Select technician</option>
               {technicians.map((t) => {
                 const linkedEmail =
                   t.user && typeof t.user === 'object' ? t.user.email : null;
@@ -513,7 +586,7 @@ export function PartsReadyJobCards() {
             <div className="flex justify-end gap-2">
               <button
                 type="button"
-                onClick={() => setAssigningJob(null)}
+                disabled={busy} onClick={() => setAssigningJob(null)}
                 className="px-4 py-2 rounded-lg border border-gray-300 text-gray-700 hover:bg-gray-50"
               >
                 Cancel
@@ -521,7 +594,7 @@ export function PartsReadyJobCards() {
               <button
                 type="button"
                 onClick={handleAssign}
-                disabled={!selectedTemplateId || !selectedTechnicianId}
+                disabled={busy || !selectedTemplateId || !selectedTechnicianId}
                 className="px-4 py-2 rounded-lg bg-amber-500 text-gray-900 font-medium hover:bg-amber-600 flex items-center gap-2 disabled:opacity-50"
               >
                 <FileCheck className="w-4 h-4" />

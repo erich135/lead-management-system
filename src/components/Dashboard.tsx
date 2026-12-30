@@ -1,3 +1,4 @@
+import { BookingAllocationContext } from './bookingAllocation';
 import { useState, useEffect, type ComponentProps } from 'react';
 import { useNavigate, useLocation, Link } from 'react-router-dom';
 import { useAuth } from '../contexts/AuthContext';
@@ -29,7 +30,6 @@ import {
 import {
   LogOut,
   Bell,
-  LayoutDashboard,
   FileText,
   BarChart3,
   AlertCircle,
@@ -91,6 +91,9 @@ import {
 
 type View = 'dashboard' | 'leads' | 'salesLeads' | 'reports' | 'admin' | 'diary' | 'activities' | 'machines' | 'jobCardTemplates' | 'jobCardSubmissions' | 'deliveryNotes' | 'technicianActivity' | 'partsReady' | 'pendingReadings' | 'pendingSalesRequests' | 'techApp' | 'salesProposalTool';
 
+// Shared gutters leave room for fixed actions on wide screens.
+const officePageWidth = 'w-full mx-auto px-4 sm:px-6 lg:px-8 2xl:px-[max(96px,4vw)]';
+
 interface DashboardProps {
   view?: View;
 }
@@ -111,6 +114,11 @@ export function Dashboard({ view: initialView }: DashboardProps = {}) {
     hasPermission('job_card_submissions.read') ||
     isTechnician;
   const navigate = useNavigate();
+  const [allocationPrompt,setAllocationPrompt] = useState<{job: Job; ids: string[]} | null>(null);
+  const offerAllocation = (job: Job, ids: string[]) => {
+    if ((isSuperAdmin || hasPermission('job_card_templates.read')) && job.status?.name &&
+        !/^(invoiced|cancel|cancelled|canceled)$/i.test(job.status.name.trim())) setAllocationPrompt({job,ids});
+  };
   const location = useLocation();
   const isMobile = useIsMobile();
   
@@ -787,6 +795,7 @@ export function Dashboard({ view: initialView }: DashboardProps = {}) {
     }`;
 
   return (
+    <BookingAllocationContext.Provider value={offerAllocation}>
     <div className="min-h-screen bg-white pb-20 md:pb-0">
       {(import.meta.env.VITE_API_BASE_URL || '').includes('localhost') ||
       (import.meta.env.VITE_API_BASE_URL || '').includes('127.0.0.1') ? (
@@ -797,7 +806,7 @@ export function Dashboard({ view: initialView }: DashboardProps = {}) {
       {/* Desktop Navigation — Compact Two-Row ARS Header */}
       <nav className={`sticky top-0 z-40 hidden md:block bg-white border-b border-slate-200 ${isScrolled ? 'shadow-md' : 'shadow-sm'}`}>
         {/* Row 1: ARS Brand & Utility Bar */}
-        <div className="max-w-[1520px] mx-auto px-4 lg:px-6">
+        <div className={officePageWidth}>
           <div className="flex items-center justify-between gap-4 h-14">
             {/* ARS Logo */}
             <Link to="/dashboard" className="flex items-center shrink-0">
@@ -844,24 +853,8 @@ export function Dashboard({ view: initialView }: DashboardProps = {}) {
 
         {/* Row 2: Full-Width ARS Corporate Blue Navigation Bar */}
         <div className="bg-[#0969a9] border-t border-[#085a91]">
-          <div className="max-w-[1520px] mx-auto px-4 lg:px-6">
+          <div className={officePageWidth}>
             <div className="flex items-center gap-1 py-1.5">
-              <Link
-                to="/dashboard"
-                className={`flex ${navItemClass(view === 'dashboard')}`}
-              >
-                <LayoutDashboard className="w-3.5 h-3.5 shrink-0" />
-                <span>Dashboard</span>
-              </Link>
-              {(isSuperAdmin || hasPermission('sales_leads.read')) && (
-                <Link
-                  to="/sales-leads"
-                  className={`flex ${navItemClass(view === 'salesLeads')}`}
-                >
-                  <User className="w-3.5 h-3.5 shrink-0" />
-                  <span>Sales Leads</span>
-                </Link>
-              )}
               {/* Jobs Menu - Expandable for super admins / job card permissions */}
               {showJobsDropdown ? (
                 <div className="relative jobs-menu-container">
@@ -899,7 +892,7 @@ export function Dashboard({ view: initialView }: DashboardProps = {}) {
                           className={dropdownItemClass(view === 'partsReady')}
                         >
                           <ClipboardList className="w-3.5 h-3.5 shrink-0" />
-                          <span>Parts Ready (Job Cards)</span>
+                          <span>Job Card Allocations</span>
                         </Link>
                       )}
                       {(isSuperAdmin || hasPermission('job_card_templates.read')) && (
@@ -971,6 +964,15 @@ export function Dashboard({ view: initialView }: DashboardProps = {}) {
                 >
                   <BarChart3 className="w-3.5 h-3.5 shrink-0" />
                   <span>Reports</span>
+                </Link>
+              )}
+              {(isSuperAdmin || hasPermission('sales_leads.read')) && (
+                <Link
+                  to="/sales-leads"
+                  className={`flex ${navItemClass(view === 'salesLeads')}`}
+                >
+                  <User className="w-3.5 h-3.5 shrink-0" />
+                  <span>Sales Leads</span>
                 </Link>
               )}
               <Link
@@ -1369,7 +1371,7 @@ export function Dashboard({ view: initialView }: DashboardProps = {}) {
         </div>
       )}
 
-      <main className={`max-w-[1500px] mx-auto px-4 sm:px-6 lg:px-8 py-8 ${isMobile ? 'pt-4' : ''}`}>
+      <main className={`${officePageWidth} py-8 ${isMobile ? 'pt-4' : ''}`}>
         {error && (
           <div className="mb-6 p-4 bg-red-50 border-2 border-red-300 rounded-[8px]">
             <p className="text-red-800 font-medium">Error: {error}</p>
@@ -2290,7 +2292,7 @@ export function Dashboard({ view: initialView }: DashboardProps = {}) {
         {view === 'partsReady' && !isSuperAdmin && !hasPermission('job_card_templates.read') && (
           <div className="p-8 bg-white rounded-[8px] shadow-lg max-w-lg mx-auto mt-8">
             <h2 className="text-xl font-semibold text-[#383838] mb-2">Access restricted</h2>
-            <p className="text-slate-600 mb-6">You don&apos;t have permission to view Parts Ready (Job Cards). Ask a Super Admin to grant you the &quot;Job Card Templates&quot; permission in System Admin → User Management.</p>
+            <p className="text-slate-600 mb-6">You don&apos;t have permission to view Job Card Allocations. Ask a Super Admin to grant you the &quot;Job Card Templates&quot; permission in System Admin → User Management.</p>
           </div>
         )}
 
@@ -2361,6 +2363,27 @@ export function Dashboard({ view: initialView }: DashboardProps = {}) {
         />
       )}
 
+      {allocationPrompt && (
+        <div className="fixed inset-0 z-[200] flex items-center justify-center bg-black/50 p-4">
+          <section role="dialog" aria-modal="true" aria-label="Booking saved" className="w-full max-w-lg rounded-xl bg-white p-6 shadow-xl">
+            <h2 className="text-lg font-bold">Booking saved · {allocationPrompt.job.jobNumber}</h2>
+            <p className="my-3">Allocate a job card now? You can also do this later under Job Card Allocations.</p>
+            <div className="max-h-[50vh] overflow-y-auto">
+              {allocationPrompt.job.bookings?.filter(b=>b.bookingId && allocationPrompt.ids.includes(b.bookingId)).map(b=>(
+                <div key={b.bookingId} className="flex items-center justify-between gap-3 border-t py-3">
+                  <span>{b.technicianName}<br/>{b.startDate}{b.endDate !== b.startDate && ' – '+b.endDate}</span>
+                  <button className="rounded-lg bg-amber-400 px-4 py-2 font-semibold" onClick={()=>{
+                    setSelectedLead(null); setAllocationPrompt(null);
+                    navigate('/parts-ready',{state:{allocateBooking:b.bookingId}});
+                  }}>Allocate now</button>
+                </div>
+              ))}
+            </div>
+            <button className="mt-3 rounded-lg border px-4 py-2" onClick={()=>setAllocationPrompt(null)}>Later</button>
+          </section>
+        </div>
+      )}
+
       {/* Mobile Bottom Navigation */}
       {isMobile && (
         <MobileNavigation
@@ -2401,5 +2424,6 @@ export function Dashboard({ view: initialView }: DashboardProps = {}) {
         </svg>
       </button>
     </div>
+    </BookingAllocationContext.Provider>
   );
 }

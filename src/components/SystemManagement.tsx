@@ -114,12 +114,10 @@ import {
   ChevronDown,
   ChevronUp,
   Tag,
-  History,
   Building2,
   Cog,
   Target,
   TrendingUp,
-  Calendar,
   MapPin,
   Banknote,
   Smartphone,
@@ -190,6 +188,7 @@ export function SystemManagement() {
   const [techAppVersion, setTechAppVersion] = useState('');
   const [techAppVersionCode, setTechAppVersionCode] = useState('');
   const [techAppDownloadEnabled, setTechAppDownloadEnabled] = useState(false);
+  const apkInput = useRef<HTMLInputElement>(null);
   const [techAppOfferNow, setTechAppOfferNow] = useState(false);
   const [techAppApkFile, setTechAppApkFile] = useState<File | null>(null);
   const [techAppUploading, setTechAppUploading] = useState(false);
@@ -341,6 +340,11 @@ export function SystemManagement() {
         techAppOfferNow,
       );
       setTechAppRelease(response.data);
+      setTechAppVersion(response.data.version || '');
+      setTechAppVersionCode(response.data.versionCode ? String(response.data.versionCode) : '');
+      setTechAppDownloadEnabled(response.data.downloadEnabled);
+      setTechAppOfferNow(false);
+      if (apkInput.current) apkInput.current.value = '';
       setTechAppApkFile(null);
       setTechAppMessage(response.message || 'Technician app uploaded successfully.');
     } catch (err: unknown) {
@@ -1233,7 +1237,7 @@ alert((response as any).message || 'User invited successfully');
 
   return (
     <div className="min-h-screen bg-white">
-      <div className="max-w-[1500px] mx-auto px-4 sm:px-6 lg:px-8 py-8 border border-gray-200 rounded-xl">
+      <div className="mx-auto px-4 sm:px-6 lg:px-8 py-8 border border-gray-200 rounded-xl">
         <div className="flex justify-between items-center mb-6">
       <h3 className="text-2xl font-bold text-ars-heading flex items-center gap-2">
             System Management
@@ -1243,10 +1247,10 @@ alert((response as any).message || 'User invited successfully');
 
         {/* Tabs */}
         <div className="bg-white rounded-xl border border-gray-200 shadow-sm mb-6">
-          <div className="flex flex-wrap border-b border-gray-200">
+          <div className="grid grid-cols-2 sm:flex sm:flex-wrap border-b border-gray-200">
             <button
               onClick={() => setActiveTab('users')}
-              className={`flex-1 px-6 py-4 font-semibold transition-all ${
+              className={`flex-1 px-3 py-3 text-sm font-semibold transition-all ${
                 activeTab === 'users'
                   ? 'text-ars-primary border-b-2 border-ars-primary bg-blue-50'
                   : 'text-ars-body hover:text-ars-heading hover:bg-gray-50'
@@ -1258,21 +1262,8 @@ alert((response as any).message || 'User invited successfully');
               </div>
             </button>
             <button
-              onClick={() => setActiveTab('group-permissions')}
-              className={`flex-1 px-6 py-4 font-semibold transition-all ${
-                activeTab === 'group-permissions'
-                  ? 'text-ars-primary border-b-2 border-ars-primary bg-blue-50'
-                  : 'text-ars-body hover:text-ars-heading hover:bg-gray-50'
-              }`}
-            >
-              <div className="flex items-center justify-center gap-2">
-                <Shield className="w-5 h-5" />
-                Group Permissions
-              </div>
-            </button>
-            <button
               onClick={() => setActiveTab('imports')}
-              className={`flex-1 px-6 py-4 font-semibold transition-all ${
+              className={`flex-1 px-3 py-3 text-sm font-semibold transition-all ${
                 activeTab === 'imports'
                   ? 'text-ars-primary border-b-2 border-ars-primary bg-blue-50'
                   : 'text-ars-body hover:text-ars-heading hover:bg-gray-50'
@@ -1285,7 +1276,7 @@ alert((response as any).message || 'User invited successfully');
             </button>
             <button
               onClick={() => setActiveTab('reference')}
-              className={`flex-1 px-6 py-4 font-semibold transition-all ${
+              className={`flex-1 px-3 py-3 text-sm font-semibold transition-all ${
                 activeTab === 'reference'
                   ? 'text-ars-primary border-b-2 border-ars-primary bg-blue-50'
                   : 'text-ars-body hover:text-ars-heading hover:bg-gray-50'
@@ -1296,40 +1287,14 @@ alert((response as any).message || 'User invited successfully');
                 Reference Data
               </div>
             </button>
-            <button
-              onClick={() => setActiveTab('changelog')}
-              className={`flex-1 px-6 py-4 font-semibold transition-all ${
-                activeTab === 'changelog'
-                  ? 'text-ars-primary border-b-2 border-ars-primary bg-blue-50'
-                  : 'text-ars-body hover:text-ars-heading hover:bg-gray-50'
-              }`}
-            >
-              <div className="flex items-center justify-center gap-2">
-                <History className="w-5 h-5" />
-                Changelog
-              </div>
-            </button>
             {isSuperAdmin && (
               <button
                 onClick={() => setActiveTab('notifications')}
-                className={`flex-1 px-6 py-4 font-semibold transition-all ${activeTab === 'notifications' ? 'text-ars-primary border-b-2 border-ars-primary bg-blue-50' : 'text-ars-body hover:text-ars-heading hover:bg-gray-50'}`}
+                className={`flex-1 px-3 py-3 text-sm font-semibold transition-all ${activeTab === 'notifications' ? 'text-ars-primary border-b-2 border-ars-primary bg-blue-50' : 'text-ars-body hover:text-ars-heading hover:bg-gray-50'}`}
               >
                 <div className="flex items-center justify-center gap-2"><Mail className="w-5 h-5" />Notifications</div>
               </button>
             )}
-            <button
-              onClick={() => setActiveTab('scheduled-reports')}
-              className={`flex-1 px-6 py-4 font-semibold transition-all ${
-                activeTab === 'scheduled-reports'
-                  ? 'text-ars-primary border-b-2 border-ars-primary bg-blue-50'
-                  : 'text-ars-body hover:text-ars-heading hover:bg-gray-50'
-              }`}
-            >
-              <div className="flex items-center justify-center gap-2">
-                <Calendar className="w-5 h-5" />
-                Scheduled Reports
-              </div>
-            </button>
           </div>
         </div>
 
@@ -2347,6 +2312,8 @@ alert((response as any).message || 'User invited successfully');
                 <label className="block text-[11px] font-medium text-gray-600 mb-1">APK file</label>
                 <input
                   type="file"
+                  ref={apkInput}
+                  disabled={techAppUploading || techAppSavingSettings}
                   accept=".apk,application/vnd.android.package-archive"
                   onChange={(e) => setTechAppApkFile(e.target.files?.[0] || null)}
                   className="w-full px-2 py-2 border border-gray-300 rounded-[8px] focus:ring-2 focus:ring-ars-primary focus:border-transparent text-[13px] file:mr-4 file:py-1.5 file:px-4 file:rounded-[6px] file:border-0 file:text-[13px] file:font-semibold file:bg-gray-100 file:text-gray-700 hover:file:bg-gray-200 cursor-pointer"
@@ -2358,11 +2325,27 @@ alert((response as any).message || 'User invited successfully');
                 )}
               </div>
 
+              <label className="mt-4 flex items-start gap-3 text-sm text-ars-body">
+                <input
+                  type="checkbox"
+                  disabled={techAppUploading || techAppSavingSettings}
+                  checked={techAppOfferNow}
+                  onChange={(e) => setTechAppOfferNow(e.target.checked)}
+                  className="mt-1"
+                />
+                <span>
+                  <strong>Offer this APK to technicians now</strong>
+                  <span className="block">{techAppOfferNow
+                    ? 'Uploading will replace the current technician download.'
+                    : 'Upload only stores the file. The current download stays the same.'}</span>
+                </span>
+              </label>
+
               <div className="mt-5 flex flex-col sm:flex-row gap-3">
                 <button
                   type="button"
                   onClick={handleUploadTechnicianApp}
-                  disabled={techAppUploading || !techAppApkFile}
+                  disabled={techAppUploading || techAppSavingSettings || !techAppApkFile}
                   className="flex-1 px-4 py-2.5 bg-gradient-to-r from-[#f7c12b] to-[#f9d04a] text-[#383838] rounded-[8px] font-bold text-[14px] shadow-lg hover:shadow-xl transition-all flex items-center justify-center gap-2 disabled:opacity-50 disabled:cursor-not-allowed"
                 >
                   {techAppUploading ? (
@@ -2373,14 +2356,14 @@ alert((response as any).message || 'User invited successfully');
                   ) : (
                     <>
                       <Upload className="w-4 h-4" />
-                      UPLOAD APK
+                      {techAppOfferNow ? 'UPLOAD AND OFFER' : 'UPLOAD ONLY'}
                     </>
                   )}
                 </button>
                 <button
                   type="button"
                   onClick={handleSaveTechnicianAppSettings}
-                  disabled={techAppSavingSettings || !techAppRelease?.hasApk}
+                  disabled={techAppUploading || techAppSavingSettings || !techAppRelease?.hasApk}
                   className="flex-1 px-4 py-2.5 border-2 border-gray-300 text-ars-heading rounded-[8px] font-bold text-[14px] hover:bg-gray-50 transition-all flex items-center justify-center gap-2 disabled:opacity-50 disabled:cursor-not-allowed"
                 >
                   {techAppSavingSettings ? (
@@ -2396,18 +2379,6 @@ alert((response as any).message || 'User invited successfully');
                   )}
                 </button>
               </div>
-
-              <label className="mt-4 flex items-start gap-3 text-sm text-ars-body">
-                <input
-                  type="checkbox"
-                  checked={techAppOfferNow}
-                  onChange={(e) => setTechAppOfferNow(e.target.checked)}
-                  className="mt-1"
-                />
-                <span>
-                  Offer this uploaded file to technicians now. Leave this off to store the APK without changing the current download.
-                </span>
-              </label>
 
               {techAppRelease?.retained && techAppRelease.retained.length > 0 && (
                 <div className="mt-5 rounded-lg border border-gray-200 px-4 py-3">

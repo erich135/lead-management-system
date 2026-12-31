@@ -5,7 +5,7 @@ import { createFixedJobCardFieldResolver } from '../utils/fixedJobCardFieldResol
 import { getJobCardReportHeader } from '../utils/arsJobCardHeaderDefaults';
 import { downloadOptimizedOfficePdf } from '../utils/optimizedOfficePdf';
 import { filterVisibleSections } from '../utils/fixedJobCardSections';
-import type { JobCardPhotoReport, JobCardWorkEvent } from '../lib/api';
+import type { JobCardPhotoReport, JobCardTimingSummary, JobCardWorkEvent } from '../lib/api';
 import { photoLoadCounts, type JobCardPhotoRenderData } from '../utils/jobCardPhotos';
 import { useJobCardPhotoImages } from '../hooks/useJobCardPhotoImages';
 import { JobCardPhotoLightbox } from './JobCardPhotoLightbox';
@@ -40,6 +40,7 @@ interface FixedJobCardPrintViewProps {
   finishWorkDeviceTime?: string | null;
   finishWorkClockWarning?: boolean;
   workEvents?: JobCardWorkEvent[];
+  timingSummary?: JobCardTimingSummary;
   isPreviewSample?: boolean;
   /** When false, shows that the technician submitted without GPS. */
   hasSubmissionLocation?: boolean;
@@ -71,6 +72,7 @@ export function FixedJobCardPrintView({
   finishWorkDeviceTime,
   finishWorkClockWarning,
   workEvents,
+  timingSummary,
   isPreviewSample = false,
   hasSubmissionLocation,
   submissionId,
@@ -111,7 +113,7 @@ export function FixedJobCardPrintView({
     </p>}
     {officeDetails && !originalReportInformation && <p className="jcr-note">Captured machine snapshot unavailable. Linked details may reflect current records.</p>}
     <JobCardAmendmentSummary details={presentation} originalView={originalView} />
-    <JobCardWorkEvents events={workEvents} />
+    <JobCardWorkEvents events={workEvents} timingSummary={timingSummary} submittedAt={submittedAt} />
   </> : undefined;
   const layoutKey = template.layoutKey || (template.templateKey === 'mechanical_checklist' || template.templateKey === 'repair_status_report' || template.templateKey === 'generator_b_service' || template.templateKey === 'dryer_sla' ? template.templateKey : 'generic');
 
@@ -183,6 +185,16 @@ export function FixedJobCardPrintView({
               Technician enabled location — GPS was attached to this submission
             </p>
           )}
+          {timingSummary?.mode === 'automatic' && (
+            <p className="text-xs text-sky-900 bg-sky-50 border border-sky-200 rounded px-2 py-1 mt-1 ml-1 inline-block">
+              Automatic work timing recorded{timingSummary.recordedElapsed.status === 'available' ? ` · Recorded elapsed: ${timingSummary.recordedElapsed.label}` : ''}
+            </p>
+          )}
+          {timingSummary?.clockWarnings?.length ? (
+            <p className="text-xs text-amber-900 bg-amber-50 border border-amber-300 rounded px-2 py-1 mt-1 ml-1 inline-block">
+              Clock discrepancy detected — original timestamps preserved
+            </p>
+          ) : null}
         </div>
         <div className="flex items-center gap-2">
           {submissionId && officeDetails && <label>Report view<select disabled={exporting} aria-label="Report view" value={selectedRevision === null ? 'current' : String(selectedRevision)} onChange={e => setSelectedRevision(e.target.value === 'current' ? null : Number(e.target.value))}><option value="current">Customer copy{officeDetails.revision ? ` — revision ${officeDetails.revision}` : ''}</option><option value="0">Original submitted evidence (new rendering)</option>{officeDetails.history?.map(entry => <option key={entry.revision} value={entry.revision}>Amendment revision {entry.revision}</option>)}</select></label>}
@@ -250,6 +262,7 @@ export function FixedJobCardPrintView({
               submittedAt={submittedAt}
               finishWorkDeviceTime={finishWorkDeviceTime}
               finishWorkClockWarning={finishWorkClockWarning}
+              timingSummary={timingSummary}
               sections={visibleSections as never[]}
               resolver={resolver}
               header={header}
@@ -262,6 +275,7 @@ export function FixedJobCardPrintView({
               submittedAt={submittedAt}
               finishWorkDeviceTime={finishWorkDeviceTime}
               finishWorkClockWarning={finishWorkClockWarning}
+              timingSummary={timingSummary}
               sections={visibleSections as never[]}
               resolver={resolver}
               header={header}
@@ -274,6 +288,7 @@ export function FixedJobCardPrintView({
               submittedAt={submittedAt}
               finishWorkDeviceTime={finishWorkDeviceTime}
               finishWorkClockWarning={finishWorkClockWarning}
+              timingSummary={timingSummary}
               templateName={template.name}
               sections={visibleSections as never[]}
               resolver={resolver}

@@ -1,5 +1,6 @@
 import type { ReactNode } from 'react';
-import { OperationalSignOffReference, formatOperationalSignOffTime, operationalSignOffLabel } from './OperationalSignOffReference';
+import { OperationalSignOffReference, resolveSignatureSignOffDisplay } from './OperationalSignOffReference';
+import type { JobCardTimingSummary } from '../../lib/api';
 import { JobCardReportHeader } from './JobCardReportHeader';
 import { PhotoCompletenessNotice, PhotoSectionBlock } from './JobCardPhotoBlocks';
 import { PartsUsedReportBlock } from './PartsUsedReportBlock';
@@ -38,6 +39,7 @@ interface RepairStatusReportDocumentProps {
   submittedAt?: string | null;
   finishWorkDeviceTime?: string | null;
   finishWorkClockWarning?: boolean;
+  timingSummary?: JobCardTimingSummary;
   /** Photographs for Photo questions; omitted when the submission has none. */
   photos?: JobCardPhotoRenderData;
 }
@@ -84,6 +86,7 @@ export function RepairStatusReportDocument({
   submittedAt,
   finishWorkDeviceTime,
   finishWorkClockWarning,
+  timingSummary,
   photos,
 }: RepairStatusReportDocumentProps) {
   // Photo questions are printed as photographs below, never as answer cells.
@@ -313,7 +316,26 @@ export function RepairStatusReportDocument({
         <PhotoSectionBlock key={section.id} section={section} photos={photos} />
       ))}
 
-      {signSection?.fields && (
+      {signSection?.fields && (() => {
+        const techSignOff = resolveSignatureSignOffDisplay({
+          identity: 'tech',
+          signatureFieldId: signSection.fields[1]?.id,
+          timingSummary,
+          finishWorkDeviceTime,
+        });
+        const custSignOff = resolveSignatureSignOffDisplay({
+          identity: 'cust',
+          signatureFieldId: signSection.fields[4]?.id,
+          timingSummary,
+          finishWorkDeviceTime,
+        });
+        const supSignOff = resolveSignatureSignOffDisplay({
+          identity: 'supervisor',
+          signatureFieldId: signSection.fields[6]?.id,
+          timingSummary,
+          finishWorkDeviceTime,
+        });
+        return (
         <table className="jcr-block jcr-keep">
           <tbody>
             <tr>
@@ -322,26 +344,27 @@ export function RepairStatusReportDocument({
                 <StackedField label="Name" value={resolver.resolve(signSection.fields[0])} />
                 <div className="jcr-field-label">Signature</div>
                 <SignatureSlot resolver={resolver} fieldId={signSection.fields[1]?.id} />
-                <StackedField label={operationalSignOffLabel('tech')} value={formatOperationalSignOffTime(finishWorkDeviceTime)} />
+                <StackedField label={techSignOff.label} value={techSignOff.value} />
               </td>
               <td>
                 <div className="jcr-sign-title">Customer</div>
                 <StackedField label="Name" value={resolver.resolve(signSection.fields[3])} />
                 <div className="jcr-field-label">Signature</div>
                 <SignatureSlot resolver={resolver} fieldId={signSection.fields[4]?.id} />
-                <StackedField label={operationalSignOffLabel('cust')} value={formatOperationalSignOffTime(finishWorkDeviceTime)} />
+                <StackedField label={custSignOff.label} value={custSignOff.value} />
               </td>
               <td>
                 <div className="jcr-sign-title">Closed W/S Supervisor</div>
                 <div className="jcr-field-label">Signature</div>
                 <SignatureSlot resolver={resolver} fieldId={signSection.fields[6]?.id} />
-                <StackedField label={operationalSignOffLabel('supervisor')} value={formatOperationalSignOffTime(finishWorkDeviceTime)} />
+                <StackedField label={supSignOff.label} value={supSignOff.value} />
               </td>
             </tr>
           </tbody>
         </table>
-      )}
-      <OperationalSignOffReference submittedAt={submittedAt} finishWorkClockWarning={finishWorkClockWarning} />
+        );
+      })()}
+      <OperationalSignOffReference submittedAt={submittedAt} finishWorkClockWarning={finishWorkClockWarning} timingSummary={timingSummary} />
       {reportFooter}
     </div>
   );

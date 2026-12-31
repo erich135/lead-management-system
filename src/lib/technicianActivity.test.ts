@@ -129,3 +129,23 @@ test('both phones stay visible across a change in the published build', () => {
   assert.equal(totals.mixed,1);
   assert.equal(totals.needUpdate,1);
 });
+
+test('Package 2 automatic Job Card actions and Work Visits display accurate detail labels without mislabelling commenced as Finished', () => {
+  const commencedRow = row('auto-commence', {
+    lastWorkEvent: { receivedAt: now, deviceTime: now, action: 'commenced', subjectType: 'job_assignment' },
+  });
+  const completedRow = row('auto-complete', {
+    lastWorkEvent: { receivedAt: now, deviceTime: now, action: 'completed', subjectType: 'job_assignment' },
+  });
+  const submittedRow = row('auto-submit', {
+    lastWorkEvent: { receivedAt: now, deviceTime: now, action: 'submitted', subjectType: 'job_assignment' },
+  });
+  const visitStartRow = row('visit-start', {
+    lastWorkEvent: { receivedAt: now, deviceTime: now, action: 'start', subjectType: 'visit' },
+  });
+
+  assert.equal(recordedActivities(commencedRow, now)[0].detail, 'Work commenced · Job Card');
+  assert.equal(recordedActivities(completedRow, now)[0].detail, 'Work completed · Job Card');
+  assert.equal(recordedActivities(submittedRow, now)[0].detail, 'Report submitted · Job Card');
+  assert.equal(recordedActivities(visitStartRow, now)[0].detail, 'Started · Work Visit');
+});

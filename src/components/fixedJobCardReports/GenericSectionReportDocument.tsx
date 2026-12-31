@@ -1,5 +1,6 @@
 import type { ReactNode } from 'react';
-import { OperationalSignOffReference, formatOperationalSignOffTime, operationalSignOffLabel } from './OperationalSignOffReference';
+import { OperationalSignOffReference, resolveSignatureSignOffDisplay } from './OperationalSignOffReference';
+import type { JobCardTimingSummary } from '../../lib/api';
 import { Fragment } from 'react';
 import { JobCardReportHeader } from './JobCardReportHeader';
 import { PhotoCompletenessNotice, PhotoGroupsForSection } from './JobCardPhotoBlocks';
@@ -57,6 +58,7 @@ interface GenericSectionReportDocumentProps {
   submittedAt?: string | null;
   finishWorkDeviceTime?: string | null;
   finishWorkClockWarning?: boolean;
+  timingSummary?: JobCardTimingSummary;
   /** Photographs for Photo questions; omitted when the submission has none. */
   photos?: JobCardPhotoRenderData;
 }
@@ -91,6 +93,7 @@ export function GenericSectionReportDocument({
   submittedAt,
   finishWorkDeviceTime,
   finishWorkClockWarning,
+  timingSummary,
   photos,
 }: GenericSectionReportDocumentProps) {
   const headerSection = sections.find((section) => section.type === 'header');
@@ -329,8 +332,15 @@ export function GenericSectionReportDocument({
                             ) : null}
                           </div>
                         </>
-                      ) : (
-                        <StackedField label={field.type === 'date' ? operationalSignOffLabel(`${field.id} ${field.label}`) : field.label} value={field.type === 'date' ? formatOperationalSignOffTime(finishWorkDeviceTime) : resolver.resolve(field)} />
+                      ) : field.type === 'date' ? (() => {
+                        const signOff = resolveSignatureSignOffDisplay({
+                          identity: `${field.id} ${field.label}`,
+                          timingSummary,
+                          finishWorkDeviceTime,
+                        });
+                        return <StackedField label={signOff.label} value={signOff.value} />;
+                      })() : (
+                        <StackedField label={field.label} value={resolver.resolve(field)} />
                       )}
                     </td>
                   ))}
@@ -344,7 +354,7 @@ export function GenericSectionReportDocument({
           </table>
         </div>
       )}
-      <OperationalSignOffReference submittedAt={submittedAt} finishWorkClockWarning={finishWorkClockWarning} />
+      <OperationalSignOffReference submittedAt={submittedAt} finishWorkClockWarning={finishWorkClockWarning} timingSummary={timingSummary} />
       {reportFooter}
     </div>
   );

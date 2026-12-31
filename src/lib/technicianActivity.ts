@@ -45,6 +45,28 @@ function observedTime(value: string | null | undefined, referenceAt: string): nu
   return Number.isFinite(time) && Number.isFinite(reference) && time <= reference ? time : null;
 }
 
+export function formatWorkEventActivityDetail(event: { action: string; subjectType: string }): string {
+  const actionMap: Record<string, string> = {
+    start: 'Started',
+    finish: 'Finished',
+    commenced: 'Work commenced',
+    completed: 'Work completed',
+    incomplete: 'Returned to incomplete',
+    signature_captured: 'Signature captured',
+    signature_replaced: 'Signature replaced',
+    signature_cleared: 'Signature cleared',
+    submitted: 'Report submitted',
+  };
+  const subjectMap: Record<string, string> = {
+    job_assignment: 'Job Card',
+    inspection: 'Inspection',
+    visit: 'Work Visit',
+  };
+  const actionLabel = actionMap[event.action] || event.action;
+  const subjectLabel = subjectMap[event.subjectType] || event.subjectType;
+  return `${actionLabel} · ${subjectLabel}`;
+}
+
 /** Use server receipt times for delayed work uploads, with the source named explicitly. */
 export function recordedActivities(row: TechnicianActivityRow, referenceAt: string): RecordedActivity[] {
   const candidates: Array<RecordedActivity | null> = [
@@ -54,7 +76,7 @@ export function recordedActivities(row: TechnicianActivityRow, referenceAt: stri
     ]),
     row.lastLoginAt ? { at: row.lastLoginAt, source: 'Account login' } : null,
     row.lastAppLoginAt ? { at: row.lastAppLoginAt, source: 'App login' } : null,
-    row.lastWorkEvent ? { at: row.lastWorkEvent.receivedAt, source: 'Work event received', detail: `${row.lastWorkEvent.action === 'start' ? 'Started' : 'Finished'} · ${row.lastWorkEvent.subjectType === 'job_assignment' ? 'Job Card' : 'Inspection'}` } : null,
+    row.lastWorkEvent ? { at: row.lastWorkEvent.receivedAt, source: 'Work event received', detail: formatWorkEventActivityDetail(row.lastWorkEvent) } : null,
     row.lastSubmission ? { at: row.lastSubmission.at, source: 'Job Card accepted', detail: row.lastSubmission.reportNumber } : null,
     row.lastDeliveryAt ? { at: row.lastDeliveryAt, source: 'Delivery completed' } : null,
     row.lastLegacyDeliveryReceivedAt ? { at: row.lastLegacyDeliveryReceivedAt, source: 'Legacy delivery received' } : null,

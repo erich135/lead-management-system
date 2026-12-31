@@ -272,6 +272,7 @@ async function apiRequest<T>(
       credentials: 'include',
     });
   } catch (error) {
+    if (error instanceof Error && error.name === 'AbortError') throw error;
     throw new ApiRequestError(
       error instanceof Error && error.message && !/^(failed to fetch|network error|load failed)$/i.test(error.message)
         ? error.message
@@ -3753,6 +3754,7 @@ async function postRSRUpload<T>(
       body: formData,
     });
   } catch (error) {
+    if (error instanceof Error && error.name === 'AbortError') throw error;
     throw new ApiRequestError(
       error instanceof Error && error.message ? error.message : 'Network request failed',
       { kind: 'transient' },
@@ -4578,11 +4580,24 @@ export interface JobCardSubmissionRecord {
   job: Job & Record<string, unknown>;
   submittedBy?: { firstName?: string; lastName?: string; email?: string };
   reportNumber?: string;
-  fieldValues: Array<{ fieldId: string; type: string; value: unknown; signatureData?: string; imageData?: string }>;
+  fieldValues?: Array<{ fieldId: string; type: string; value: unknown; signatureData?: string; imageData?: string }>;
   submittedAt: string;
   officeArchivedAt?: string | null;
   officeArchivedBy?: { firstName?: string; lastName?: string } | string | null;
   notes?: string;
+  reportInformation?: {
+    customerName?: string;
+    jobNumber?: string;
+    make?: string;
+    model?: string;
+    serialNumber?: string;
+  };
+  technicianReportInformation?: {
+    make?: string;
+    model?: string;
+    serialNumber?: string;
+    assetNumber?: string;
+  };
   submissionLocation?: {
     lat: number;
     lng: number;
@@ -4808,24 +4823,175 @@ export async function openInspectionPrint(id: string, onReady?: (photos: number,
 export async function getJobCardSubmissions(params?: {
   template?: string;
   job?: string;
+  submittedBy?: string;
   page?: number;
+  limit?: number;
   search?: string;
+  serial?: string;
+  jobStatus?: string;
   from?: string;
   to?: string;
   officeArchived?: 'only' | 'exclude';
+  sortBy?: 'submittedAt' | 'reportNumber';
   sortOrder?: 'asc' | 'desc';
-}): Promise<{ submissions: JobCardSubmissionRecord[]; pagination: { total: number; page?: number; pages?: number } }> {
+}, signal?: AbortSignal): Promise<{ submissions: JobCardSubmissionRecord[]; pagination: { total: number; page?: number; limit?: number; pages?: number } }> {
   const search = new URLSearchParams();
   if (params?.template) search.set('template', params.template);
   if (params?.job) search.set('job', params.job);
+  if (params?.submittedBy) search.set('submittedBy', params.submittedBy);
   if (params?.page) search.set('page', String(params.page));
+  if (params?.limit) search.set('limit', String(params.limit));
   if (params?.search) search.set('search', params.search);
+  if (params?.serial) search.set('serial', params.serial);
+  if (params?.jobStatus) search.set('jobStatus', params.jobStatus);
   if (params?.from) search.set('from', params.from);
   if (params?.to) search.set('to', params.to);
   if (params?.officeArchived) search.set('officeArchived', params.officeArchived);
+  if (params?.sortBy) search.set('sortBy', params.sortBy);
   if (params?.sortOrder) search.set('sortOrder', params.sortOrder);
   const qs = search.toString();
-  return apiRequest(`/api/job-card-submissions${qs ? `?${qs}` : ''}`);
+  return apiRequest(`/api/job-card-submissions${qs ? `?${qs}` : ''}`, signal ? { signal } : undefined);
+}
+
+export type ArchiveReportType = 'inspection' | 'delivery' | 'collection' | 'return' | 'jobcard';
+
+export type ArchiveSortField =
+  | 'reportDate'
+  | 'archivedAt'
+  | 'reportType'
+  | 'referenceNumber'
+  | 'jobNumber'
+  | 'jobStatus'
+  | 'customerName'
+  | 'serialNumber'
+  | 'reporterName'
+  | 'archivedByName';
+
+export interface ConsolidatedArchiveRow {
+  id: string;
+  reportType: ArchiveReportType;
+  reportTypeLabel: string;
+  referenceNumber: string;
+  jobNumber: string;
+  orderReference: string;
+  jobStatus: string;
+  jobStatusId: string;
+  customerName: string;
+  machineLabel: string;
+  serialNumber: string;
+  assetNumber: string;
+  reporterName: string;
+  reportDate: string | null;
+  archivedAt: string | null;
+  archivedByName: string;
+  templateName: string;
+  meta: {
+    // Inspection
+    siteLabel?: string;
+    customerId?: string | null;
+    machineId?: string | null;
+    machineNotListed?: boolean;
+    machineSnapshot?: { make?: string; model?: string; serialNumber?: string; assetNumber?: string } | null;
+    followUpJobId?: string | null;
+    followUpJobNumber?: string | null;
+    reviewState?: 'accepted' | 'required' | null;
+    templateEvidenceReason?: string | null;
+    templateSuperseded?: boolean;
+    photosPending?: boolean;
+    expectedPhotoCount?: number;
+    photoCount?: number;
+    attachmentPending?: boolean;
+    associationCorrection?: {
+      revision: number;
+      effectiveCustomerName: string;
+      effectiveMachineLabel: string;
+      machineUnlinked: boolean;
+    } | null;
+    // Delivery / Collection / Return Note
+    documentType?: NoteDocumentType;
+    workflow?: string | null;
+    status?: string | null;
+    deliveryOutcome?: 'full' | 'partial' | null;
+    assignedAt?: string | null;
+    deliveredAt?: string | null;
+    canPrint?: boolean;
+    canViewInstruction?: boolean;
+    canRestore?: boolean;
+    // Job Card
+    templateId?: string | null;
+    templateName?: string;
+    reportNumber?: string | null;
+    hasSubmissionLocation?: boolean;
+    submissionLocation?: { lat: number; lng: number; accuracy?: number } | null;
+    completionState?: 'pending_photos' | 'completed';
+    photoSummary?: { expectedTotal: number; receivedTotal: number; missingTotal: number; complete: boolean };
+  };
+}
+
+export interface ConsolidatedArchiveFilterOptions {
+  jobStatuses: Array<{ id: string; name: string }>;
+  archivedByUsers: Array<{ id: string; name: string }>;
+  reporters: Array<{ id: string; name: string }>;
+}
+
+export interface ConsolidatedArchiveResponse {
+  rows: ConsolidatedArchiveRow[];
+  pagination: {
+    page: number;
+    limit: number;
+    total: number;
+    pages: number;
+  };
+  typeCounts: Record<ArchiveReportType, number>;
+  filterOptions?: ConsolidatedArchiveFilterOptions;
+}
+
+export interface ConsolidatedArchiveQuery {
+  reportType?: 'all' | ArchiveReportType;
+  number?: string;
+  customer?: string;
+  reporter?: string;
+  serial?: string;
+  from?: string;
+  to?: string;
+  jobStatus?: string;
+  archivedBy?: string;
+  linked?: '' | 'yes' | 'no';
+  requiresLinking?: boolean;
+  reviewRequired?: boolean;
+  outcome?: '' | 'full' | 'partial';
+  sortBy?: ArchiveSortField;
+  sortOrder?: 'asc' | 'desc';
+  page?: number;
+  limit?: number;
+  includeFilters?: boolean;
+}
+
+export async function listConsolidatedArchivedReports(
+  params?: ConsolidatedArchiveQuery,
+  signal?: AbortSignal,
+): Promise<ConsolidatedArchiveResponse> {
+  const qs = new URLSearchParams();
+  if (params?.reportType && params.reportType !== 'all') qs.set('reportType', params.reportType);
+  if (params?.number) qs.set('number', params.number);
+  if (params?.customer) qs.set('customer', params.customer);
+  if (params?.reporter) qs.set('reporter', params.reporter);
+  if (params?.serial) qs.set('serial', params.serial);
+  if (params?.from) qs.set('from', params.from);
+  if (params?.to) qs.set('to', params.to);
+  if (params?.jobStatus) qs.set('jobStatus', params.jobStatus);
+  if (params?.archivedBy) qs.set('archivedBy', params.archivedBy);
+  if (params?.linked) qs.set('linked', params.linked);
+  if (params?.requiresLinking) qs.set('requiresLinking', 'true');
+  if (params?.reviewRequired) qs.set('reviewRequired', 'true');
+  if (params?.outcome) qs.set('outcome', params.outcome);
+  if (params?.sortBy) qs.set('sortBy', params.sortBy);
+  if (params?.sortOrder) qs.set('sortOrder', params.sortOrder);
+  if (params?.page) qs.set('page', String(params.page));
+  if (params?.limit) qs.set('limit', String(params.limit));
+  if (params?.includeFilters) qs.set('includeFilters', 'true');
+  const query = qs.toString();
+  return apiRequest(`/api/reports/archived${query ? `?${query}` : ''}`, signal ? { signal } : undefined);
 }
 
 export type DeliveryCorrectionValues = { orderReference: string; comments: string };
@@ -4942,12 +5108,107 @@ export async function restoreJobCardSubmission(id: string): Promise<void> {
  */
 export interface JobCardWorkEvent {
   _id?: string;
-  action: 'start' | 'finish';
+  clientEventId?: string;
+  action:
+    | 'start'
+    | 'finish'
+    | 'commenced'
+    | 'completed'
+    | 'incomplete'
+    | 'signature_captured'
+    | 'signature_replaced'
+    | 'signature_cleared'
+    | 'submitted';
+  captureSource?: 'automatic' | 'manual';
+  commencementKind?: 'original' | 'resumed';
+  sequence?: number;
+  signerCategory?: 'technician' | 'customer' | 'supervisor' | 'other';
+  signatureFieldId?: string;
+  signatureEvidenceRef?: string;
+  previousSignatureEvidenceRef?: string;
+  triggerKind?: string;
+  preOtaDraftPresent?: boolean;
+  clockNote?: string;
   user?: { firstName?: string; lastName?: string } | string | null;
+  actorSnapshot?: { id?: string; name?: string; adminCodes?: string[] } | null;
+  deviceActorName?: string | null;
   deviceTime?: string | null;
   serverReceivedAt?: string | null;
-  location?: { lat?: number; lng?: number; accuracy?: number } | null;
+  location?: { lat?: number; lng?: number; accuracy?: number; capturedAt?: string | null } | null;
+  unavailableReason?: string | null;
   sessionId?: string;
+}
+
+export interface JobCardTimingMilestone {
+  status: 'recorded' | 'resumed' | 'unavailable' | 'not_applicable' | 'not_signed';
+  eventId?: string;
+  action?: string;
+  actorName?: string | null;
+  deviceTime?: string | null;
+  serverReceivedAt?: string | null;
+  location?: { lat: number; lng: number; accuracy?: number; capturedAt?: string | null } | null;
+  unavailableReason?: string | null;
+  signatureFieldId?: string;
+  signatureEvidenceRef?: string;
+  replacementCount?: number;
+  clockAheadWarning?: boolean;
+  note?: string;
+}
+
+export interface JobCardTimingSummary {
+  mode: 'automatic' | 'legacy';
+  commenced: JobCardTimingMilestone;
+  technicianSigned: JobCardTimingMilestone;
+  customerSigned: JobCardTimingMilestone;
+  supervisorSigned: JobCardTimingMilestone;
+  signaturesByFieldId: Record<string, JobCardTimingMilestone>;
+  completed: JobCardTimingMilestone;
+  submitted: JobCardTimingMilestone;
+  serverAccepted: {
+    status: 'recorded' | 'unavailable';
+    serverReceivedAt: string | null;
+  };
+  recordedElapsed: {
+    status: 'available' | 'unavailable' | 'not_applicable' | 'invalid_clock';
+    durationMs: number | null;
+    label: string;
+    disclaimer: string;
+    warning?: string;
+  };
+  completionTransitions: Array<{
+    eventId?: string;
+    action: 'completed' | 'incomplete';
+    sequence?: number;
+    deviceTime: string | null;
+    serverReceivedAt: string | null;
+    effective: boolean;
+  }>;
+  signatureAudit: Array<{
+    eventId?: string;
+    action: 'signature_captured' | 'signature_replaced' | 'signature_cleared';
+    signerCategory?: 'technician' | 'customer' | 'supervisor' | 'other';
+    signatureFieldId?: string;
+    signatureEvidenceRef?: string;
+    previousSignatureEvidenceRef?: string;
+    sequence?: number;
+    deviceTime: string | null;
+    serverReceivedAt: string | null;
+    actorName: string | null;
+    location: { lat: number; lng: number; accuracy?: number; capturedAt?: string | null } | null;
+    unavailableReason: string | null;
+  }>;
+  submissionAttempts?: Array<{
+    eventId?: string;
+    clientSubmissionId?: string;
+    sequence?: number;
+    deviceTime: string | null;
+    serverReceivedAt: string | null;
+    actorName?: string | null;
+    location?: { lat: number; lng: number; accuracy?: number; capturedAt?: string | null } | null;
+    unavailableReason?: string | null;
+    accepted: boolean;
+  }>;
+  clockWarnings: string[];
 }
 
 export async function getJobCardSubmission(id: string): Promise<{
@@ -4959,6 +5220,7 @@ export async function getJobCardSubmission(id: string): Promise<{
   photoReport?: JobCardPhotoReport;
   finishWork?: { deviceTime: string | null; clockWarning: boolean };
   workEvents?: JobCardWorkEvent[];
+  timingSummary?: JobCardTimingSummary;
 }> {
   return apiRequest(`/api/job-card-submissions/${id}`);
 }
